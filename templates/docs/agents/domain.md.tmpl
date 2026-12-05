@@ -1,0 +1,30 @@
+# Domain Docs
+
+How to use this project's domain documentation before writing code.
+
+## Before implementing a ticket, read
+
+- **`CONTEXT.md`** at the repo root — the vocabulary.
+- **`docs/adr/`** — read any ADR that touches the area you're about to work in.
+
+If a ticket doesn't exist yet to settle a term or decision, don't create speculative
+documentation up front — `CONTEXT.md` and ADRs grow lazily, as real terms and decisions get
+settled, not as an upfront exercise.
+
+## Use the glossary's vocabulary
+
+When your output names a domain concept — in a ticket title, a commit message, a test name —
+use the term as `CONTEXT.md` defines it. Don't drift to a synonym it avoids.
+
+If the concept you need isn't in the glossary yet, that's a signal: either you're inventing
+language the project doesn't use (reconsider), or there's a real gap (add it to `CONTEXT.md`
+with a one-line definition before using it in code).
+
+## Flag ADR conflicts, don't silently resolve them
+
+If your planned approach contradicts an existing accepted ADR, say so explicitly in a comment
+on the ticket rather than quietly overriding the decision:
+
+> Contradicts ADR-0003 (…), but worth reopening because …
+
+Only change course once a human (or the ticket itself) says to.

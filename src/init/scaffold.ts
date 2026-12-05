@@ -1,0 +1,91 @@
+import { existsSync, readFileSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { AgentFlowConfig } from "../config.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const TEMPLATES_ROOT = path.resolve(__dirname, "..", "..", "templates");
+
+const TRACKER_LABELS: Record<string, string> = {
+  github: "GitHub Issues",
+  jira: "Jira",
+  linear: "Linear",
+  "azure-devops": "Azure DevOps Boards",
+};
+
+export interface InitOptions {
+  projectName: string;
+  projectRoot: string;
+  tracker: string;
+  trackerConfig: Record<string, string>;
+  appUrl?: string;
+  devStackCommand?: string;
+}
+
+function render(template: string, vars: Record<string, string>): string {
+  return template.replace(/\{\{(\w+)\}\}/g, (_, key) => vars[key] ?? `{{${key}}}`);
+}
+
+async function writeIfAbsent(filePath: string, content: string, created: string[], skipped: string[]) {
+  if (existsSync(filePath)) {
+    skipped.push(filePath);
+    return;
+  }
+  await mkdir(path.dirname(filePath), { recursive: true });
+  await writeFile(filePath, content);
+  created.push(filePath);
+}
+
+export async function scaffoldProject(opts: InitOptions): Promise<{ created: string[]; skipped: string[] }> {
+  const created: string[] = [];
+  const skipped: string[] = [];
+  const evidenceDir = "docs/evidence";
+  const trackerLabel = TRACKER_LABELS[opts.tracker] ?? opts.tracker;
+
+  const vars: Record<string, string> = {
+    PROJECT_NAME: opts.projectName,
+    TRACKER_NAME: opts.tracker,
+    TRACKER_LABEL: trackerLabel,
+    EVIDENCE_DIR: evidenceDir,
+    APP_URL: opts.appUrl ?? "http://127.0.0.1:3000",
+    DEV_STACK_HINT: opts.devStackCommand
+      ? `Boot it with: \`${opts.devStackCommand}\``
+      : "Boot your dev stack however this project normally does, then note that command in docs/agents/proof.md for the next person.",
+  };
+
+  const agentsMd = render(readFileSync(path.join(TEMPLATES_ROOT, "AGENTS.md.tmpl"), "utf-8"), vars);
+  await writeIfAbsent(path.join(opts.projectRoot, "AGENTS.md"), agentsMd, created, skipped);
+
+  const contextMd = render(readFileSync(path.join(TEMPLATES_ROOT, "CONTEXT.md.tmpl"), "utf-8"), vars);
+  await writeIfAbsent(path.join(opts.projectRoot, "CONTEXT.md"), contextMd, created, skipped);
+
+  const adrTemplate = render(
+    readFileSync(path.join(TEMPLATES_ROOT, "ADR-template.md"), "utf-8"),
+    { NUMBER: "0000", TITLE: "Template — copy this file to write a new ADR" },
+  );
+  await writeIfAbsent(path.join(opts.projectRoot, "docs", "adr", "0000-template.md"), adrTemplate, created, skipped);
+
+  for (const name of ["issue-tracker.md", "triage-labels.md", "domain.md", "proof.md"]) {
+    const rendered = render(readFileSync(path.join(TEMPLATES_ROOT, "docs", "agents", `${name}.tmpl`), "utf-8"), vars);
+    await writeIfAbsent(path.join(opts.projectRoot, "docs", "agents", name), rendered, created, skipped);
+  }
+
+  const config: AgentFlowConfig = {
+    tracker: opts.tracker,
+    trackerConfig: opts.trackerConfig,
+    devStackCommand: opts.devStackCommand,
+    appUrl: opts.appUrl,
+    evidenceDir,
+  };
+  await writeIfAbsent(
+    path.join(opts.projectRoot, "agentflow.config.json"),
+    JSON.stringify(config, null, 2) + "\n",
+    created,
+    skipped,
+  );
+
+  await mkdir(path.join(opts.projectRoot, evidenceDir), { recursive: true });
+
+  return { created, skipped };
+}

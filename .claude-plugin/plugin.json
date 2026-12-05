@@ -1,0 +1,6 @@
+{
+  "name": "agentflow",
+  "version": "0.1.0",
+  "description": "Ticket-driven, evidence-gated AI agent development loop: scaffold the tracker/docs discipline an agent needs to work tickets unattended, and gate ticket resolution on a recorded, verified browser proof run.",
+  "skills": ["./skills/agentflow"]
+}

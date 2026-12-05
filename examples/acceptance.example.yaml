@@ -1,0 +1,24 @@
+# Example acceptance spec for `agentflow proof run`.
+# Copy this into <evidenceDir>/<ticket-id>-<slug>/acceptance.yaml and adapt it.
+
+name: Example — sign in and see the dashboard heading
+covers:
+  - "Given a signed-in user, when they land on /, then they see the Dashboard heading"
+baseUrl: http://127.0.0.1:3000
+steps:
+  - action: goto
+    path: /
+
+  - action: wait
+    text: "Loading"
+    timeoutMs: 1 # placeholder: replace with a wait on text that appears only once real data loads
+
+  - action: assert_text
+    locator: { tag: h1 }
+    text: "Dashboard"
+
+  - action: http_request
+    method: GET
+    path: /api/private/ping
+    headers: { Authorization: "Bearer fabricated-token-for-testing" }
+    assertStatus: 401

@@ -1,0 +1,87 @@
+# Agent Instructions — {{PROJECT_NAME}}
+
+This project uses **AgentFlow**: tickets are fully specified before they're picked up, an AI
+coding agent implements them unattended, and nothing is marked done until a recorded browser
+run proves the behaviour actually works. If you are an agent working in this repository, read
+this file fully before touching code.
+
+Start with [`CONTEXT.md`](CONTEXT.md) for the project's vocabulary and [`docs/adr/`](docs/adr/)
+for decisions already made. Use the same terms in code, tickets and commits.
+
+## Agent skills
+
+### Issue tracker
+
+Tickets live in **{{TRACKER_LABEL}}**. See [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md)
+for how to read, claim, and update them from the command line.
+
+### Triage labels
+
+Five canonical workflow-readiness labels — `needs-triage`, `needs-info`, `ready-for-agent`,
+`ready-for-human`, `wontfix` — are applied on every ticket. See
+[`docs/agents/triage-labels.md`](docs/agents/triage-labels.md). Only pick up a ticket tagged
+`ready-for-agent`: that tag means the ticket is fully specified and no clarification is needed.
+
+### Domain docs
+
+Read `CONTEXT.md` and the relevant accepted ADRs under `docs/adr/` before deciding an approach
+the ticket doesn't explicitly decide. Follow those decisions unless the ticket says otherwise.
+If a ticket conflicts with an accepted ADR, say so in a comment on the ticket instead of
+silently overriding the decision.
+
+## The one rule that matters most
+
+**The ticket is the requirement.** Its title, description, acceptance criteria and labels are
+the agreed scope. Never add, remove, or reinterpret what it says while implementing it. A gap
+or contradiction gets raised as a comment on the ticket, not settled unilaterally in code.
+
+## Definition of done
+
+A ticket is **not** done until an `agentflow proof` run has exercised its acceptance criteria
+and the resulting video evidence is attached to the ticket. This applies whether a human or an
+agent implemented it. Passing unit tests and code review are necessary but not sufficient — the
+gate is evidence that the behaviour works in a real browser.
+
+### 1. Implement against the ticket
+
+Claim it (`agentflow ticket claim <id>`), read `CONTEXT.md` and any touched ADRs, implement the
+change, and write (or update) an acceptance spec under
+`{{EVIDENCE_DIR}}/<ticket-id>-<slug>/acceptance.yaml`. See
+[`docs/agents/proof.md`](docs/agents/proof.md) for the YAML format and locator rules.
+
+### 2. Run the proof
+
+```bash
+agentflow proof run {{EVIDENCE_DIR}}/<ticket-id>-<slug>/acceptance.yaml --headless=false
+```
+
+Leave `--headless=false` locally — watching the run is how you catch a test that passes for the
+wrong reason. Use `--headless=true` in CI.
+
+### 3. Verify, export, and attach
+
+```bash
+agentflow proof verify <session-id>
+agentflow ticket attach-evidence <ticket-id> <session-id>
+```
+
+`attach-evidence` bundles the video/trace/screenshots, verifies the bundle, uploads it to the
+ticket, and posts a verdict comment naming the session id and which acceptance criteria it
+covered. It refuses to attach a session that failed or didn't verify.
+
+### 4. Then, and only then, resolve
+
+```bash
+agentflow ticket resolve <ticket-id>
+```
+
+This only succeeds if a verified, passing proof session is attached. If the run failed, the
+ticket stays open — a failing run is information, not an obstacle to route around.
+
+### When a ticket has no browser surface
+
+Some tickets are backend-only (engines, infrastructure, data pipelines). For those, attach the
+equivalent evidence — a test run's output, a pipeline link, a recorded demonstration — and say
+in the comment why `agentflow proof` didn't apply. Don't silently skip the gate. If a ticket
+genuinely has no observable behaviour, that's a sign it was sliced horizontally and should have
+been part of a vertical one.

@@ -1,0 +1,23 @@
+# Triage Labels
+
+AgentFlow speaks in terms of five canonical workflow-readiness roles, independent of tracker.
+On **{{TRACKER_LABEL}}** these map to that tracker's native label/tag/state mechanism — the
+`agentflow` CLI handles the mapping; this table is just so a human reading a ticket knows what
+each one means.
+
+| Canonical label | Meaning |
+|---|---|
+| `needs-triage` | Nobody has evaluated this ticket yet. |
+| `needs-info` | Waiting on the reporter for more information. |
+| `ready-for-agent` | Fully specified — an agent can implement it with no further clarification. |
+| `ready-for-human` | Requires human judgement or access an agent doesn't have. |
+| `wontfix` | Will not be actioned. |
+
+These are **workflow-readiness** labels, separate from any product/business labels your tracker
+already uses (component, priority, sprint, etc.) — they never replace those, and applying one
+doesn't touch the others.
+
+Triage is for raw incoming items only. A ticket that was written fully specified from the start
+(context, acceptance criteria, dependencies all present) doesn't need `ready-for-agent`
+backfilled onto it to be pickable — the label is a shortcut for "don't bother checking," not a
+required gate for every ticket.

@@ -1,0 +1,90 @@
+# `agentflow proof` playbook
+
+How to produce Definition-of-done evidence for a {{PROJECT_NAME}} ticket.
+
+## 0. Preflight
+
+- The dev stack must be running and reachable at the `baseUrl` your acceptance spec uses.
+  {{DEV_STACK_HINT}}
+- `agentflow proof` drives a real Chromium browser via Playwright. The first run on a machine
+  downloads browser binaries (`npx playwright install chromium` if that hasn't happened yet).
+
+## 1. Write the acceptance spec
+
+Create `{{EVIDENCE_DIR}}/<ticket-id>-<slug>/acceptance.yaml`:
+
+```yaml
+name: <short description of what this proves>
+covers:
+  - "Given … when … then … (copy the ticket's acceptance criteria verbatim)"
+baseUrl: {{APP_URL}}
+steps:
+  - action: goto
+    path: /
+  - action: click
+    locator: { tag: button, name: "Example action" }
+  - action: wait
+    text: "Text that only appears after the real data has loaded"
+  - action: assert_text
+    locator: { tag: h1 }
+    text: "Expected heading"
+  - action: http_request
+    method: GET
+    path: /api/some-protected-endpoint
+    headers: { Authorization: "Bearer fabricated-token" }
+    assertStatus: 401
+```
+
+### Locator fields
+
+| Field | Matches |
+|---|---|
+| `tag` | A plain HTML tag, e.g. `button`, `h1`, `input`. |
+| `role` + `name` | An ARIA role and accessible name — prefer this for interactive elements with a real role. |
+| `text` | Visible text content (substring). |
+| `testId` | A `data-testid` attribute. |
+| `hrefIncludes` | An `<a>` whose `href` contains this substring. |
+| `inputType` | An input's `type` attribute. |
+| `nthOf` | Picks the Nth match (0-indexed) when a locator resolves to more than one element. |
+
+### Rules learned the hard way (carried over from practice, not theory)
+
+- **Wait for text that only exists after data has loaded**, not a nav label or page title that
+  matches while the page still shows "Loading…".
+- **Prove authorization is real**, not just hidden in the UI: an `http_request` step with a
+  fabricated or missing `Authorization` header should get rejected with the real status code
+  your API returns (usually 401), not just a UI element being absent.
+- **Quote numeric-looking text** in YAML (`text: "868373076710153"`), since bare numbers parse
+  differently than strings.
+- A step failing stops the run immediately — later steps are never attempted once the flow has
+  diverged from what the ticket describes.
+
+## 2. Run it
+
+```bash
+agentflow proof run {{EVIDENCE_DIR}}/<ticket-id>-<slug>/acceptance.yaml --headless=false
+```
+
+Leave `--headless=false` locally so you watch it happen — that's how you catch a test that
+passes against the wrong element. Use `--headless=true` in CI.
+
+## 3. Verify
+
+```bash
+agentflow proof verify <session-id>
+```
+
+Only trust `"verified": true`. This checks the video/trace exist, are non-empty, and that the
+on-disk verdict matches the session being verified — it is a **local** integrity check, not a
+tamper-proof third-party attestation. If your organisation needs that stronger guarantee, pair
+this with uploading the raw session directory to storage you don't control.
+
+## 4. Attach and resolve
+
+```bash
+agentflow ticket attach-evidence <ticket-id> <session-id>
+agentflow ticket resolve <ticket-id>
+```
+
+`resolve` refuses to run unless a verified, passing session has already been attached to that
+ticket.

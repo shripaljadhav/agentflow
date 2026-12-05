@@ -1,0 +1,169 @@
+import { readFile } from "node:fs/promises";
+import type { AttachmentUpload, Ticket, TicketRef, TrackerAdapter, TriageLabel } from "./types.js";
+
+export interface JiraConfig {
+  /** e.g. https://yourorg.atlassian.net */
+  baseUrl: string;
+  /** Jira project key, e.g. "FMS". */
+  projectKey: string;
+  /** Transition name used for the "in progress" state; defaults to "In Progress". */
+  inProgressTransition?: string;
+  /** Transition name used for "done"; defaults to "Done". */
+  doneTransition?: string;
+}
+
+/**
+ * Jira Cloud adapter via the REST API (v3), auth'd with an email + API token
+ * (Basic auth), read from JIRA_EMAIL / JIRA_API_TOKEN env vars so no secret ever
+ * sits in agentflow.config.json.
+ *
+ * Jira has no fixed "label" vocabulary like GitHub — the five canonical triage
+ * labels are just plain Jira labels (`ready-for-agent`, etc.), created on first use.
+ */
+export class JiraAdapter implements TrackerAdapter {
+  readonly name = "jira";
+
+  constructor(private readonly cfg: JiraConfig) {}
+
+  private authHeader(): string {
+    const email = process.env.JIRA_EMAIL;
+    const token = process.env.JIRA_API_TOKEN;
+    if (!email || !token) {
+      throw new Error("JIRA_EMAIL and JIRA_API_TOKEN must be set in the environment.");
+    }
+    return "Basic " + Buffer.from(`${email}:${token}`).toString("base64");
+  }
+
+  private async api(path: string, init: RequestInit = {}): Promise<Response> {
+    const res = await fetch(`${this.cfg.baseUrl}/rest/api/3${path}`, {
+      ...init,
+      headers: {
+        Authorization: this.authHeader(),
+        Accept: "application/json",
+        ...(init.body ? { "Content-Type": "application/json" } : {}),
+        ...init.headers,
+      },
+    });
+    if (!res.ok) {
+      throw new Error(`Jira ${init.method ?? "GET"} ${path} -> ${res.status}: ${await res.text()}`);
+    }
+    return res;
+  }
+
+  async checkAccess() {
+    try {
+      await this.api("/myself");
+      return { ok: true as const };
+    } catch (err) {
+      return { ok: false as const, reason: (err as Error).message };
+    }
+  }
+
+  async getTicket(id: string): Promise<Ticket> {
+    const res = await this.api(`/issue/${id}`);
+    const data = await res.json();
+    return {
+      id: data.key,
+      url: `${this.cfg.baseUrl}/browse/${data.key}`,
+      title: data.fields.summary,
+      description: adfToPlainText(data.fields.description),
+      labels: data.fields.labels ?? [],
+      state: data.fields.status?.name,
+      assignee: data.fields.assignee?.displayName,
+    };
+  }
+
+  async listByLabel(label: TriageLabel): Promise<TicketRef[]> {
+    const jql = `project = "${this.cfg.projectKey}" AND labels = "${label}" AND statusCategory != Done`;
+    const res = await this.api(`/search?jql=${encodeURIComponent(jql)}&fields=key`);
+    const data = await res.json();
+    return (data.issues ?? []).map((i: { key: string }) => ({
+      id: i.key,
+      url: `${this.cfg.baseUrl}/browse/${i.key}`,
+    }));
+  }
+
+  async addLabel(id: string, label: TriageLabel): Promise<void> {
+    await this.api(`/issue/${id}`, {
+      method: "PUT",
+      body: JSON.stringify({ update: { labels: [{ add: label }] } }),
+    });
+  }
+
+  async removeLabel(id: string, label: TriageLabel): Promise<void> {
+    await this.api(`/issue/${id}`, {
+      method: "PUT",
+      body: JSON.stringify({ update: { labels: [{ remove: label }] } }),
+    });
+  }
+
+  async addComment(id: string, body: string): Promise<void> {
+    await this.api(`/issue/${id}/comment`, {
+      method: "POST",
+      body: JSON.stringify({ body: plainTextToAdf(body) }),
+    });
+  }
+
+  async attachFile(id: string, upload: AttachmentUpload): Promise<{ url?: string }> {
+    const bytes = await readFile(upload.filePath);
+    const form = new FormData();
+    form.append("file", new Blob([bytes]), upload.fileName);
+    const res = await fetch(`${this.cfg.baseUrl}/rest/api/3/issue/${id}/attachments`, {
+      method: "POST",
+      headers: { Authorization: this.authHeader(), "X-Atlassian-Token": "no-check" },
+      body: form,
+    });
+    if (!res.ok) throw new Error(`Jira attachment upload -> ${res.status}: ${await res.text()}`);
+    const data = await res.json();
+    return { url: data[0]?.content };
+  }
+
+  private async transitionTo(id: string, transitionName: string): Promise<void> {
+    const res = await this.api(`/issue/${id}/transitions`);
+    const data = await res.json();
+    const match = (data.transitions ?? []).find(
+      (t: { name: string }) => t.name.toLowerCase() === transitionName.toLowerCase(),
+    );
+    if (!match) {
+      throw new Error(
+        `No "${transitionName}" transition available on ${id}. Set jira.inProgressTransition/doneTransition ` +
+          `in agentflow.config.json to match this project's workflow.`,
+      );
+    }
+    await this.api(`/issue/${id}/transitions`, {
+      method: "POST",
+      body: JSON.stringify({ transition: { id: match.id } }),
+    });
+  }
+
+  async markInProgress(id: string): Promise<void> {
+    await this.transitionTo(id, this.cfg.inProgressTransition ?? "In Progress");
+  }
+
+  async markResolved(id: string): Promise<void> {
+    await this.transitionTo(id, this.cfg.doneTransition ?? "Done");
+  }
+}
+
+function plainTextToAdf(text: string) {
+  return {
+    type: "doc",
+    version: 1,
+    content: text.split("\n\n").map((para) => ({
+      type: "paragraph",
+      content: para ? [{ type: "text", text: para }] : [],
+    })),
+  };
+}
+
+function adfToPlainText(adf: unknown): string {
+  if (!adf || typeof adf !== "object") return "";
+  const walk = (node: any): string => {
+    if (!node) return "";
+    if (node.type === "text") return node.text ?? "";
+    if (Array.isArray(node.content)) return node.content.map(walk).join(node.type === "paragraph" ? "" : "");
+    return "";
+  };
+  const doc = adf as { content?: unknown[] };
+  return (doc.content ?? []).map(walk).join("\n\n");
+}

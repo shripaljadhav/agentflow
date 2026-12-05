@@ -1,0 +1,29 @@
+# Issue tracker: {{TRACKER_LABEL}}
+
+Tickets for this repo live in **{{TRACKER_LABEL}}**. AgentFlow talks to it through the adapter
+configured in `agentflow.config.json` (`tracker: "{{TRACKER_NAME}}"`) — you shouldn't need to
+call the tracker's own CLI/API directly; use the `agentflow ticket` subcommands below so the
+same commands work no matter which tracker this project (or any other AgentFlow project) uses.
+
+| Task | Command |
+|---|---|
+| Fetch a ticket | `agentflow ticket show <id>` |
+| List tickets ready for an agent | `agentflow ticket list --label ready-for-agent` |
+| Claim a ticket (assign + mark in progress) | `agentflow ticket claim <id>` |
+| Comment progress or a question | `agentflow ticket comment <id> "<text>"` |
+| Attach proof evidence | `agentflow ticket attach-evidence <id> <session-id>` |
+| Resolve (only after a verified passing proof) | `agentflow ticket resolve <id>` |
+
+**The ticket is the requirement.** Title, description, acceptance criteria and labels are the
+agreed scope. A generated plan or implementation note never overrides the ticket it was written
+from. A gap or contradiction is raised as a comment, not settled silently in code.
+
+## When a skill or a person says "create a ticket for this"
+
+Use `agentflow ticket create --title "..." --body "..."`. Leave triage labels unset unless the
+work is already fully specified — an unlabelled ticket is not implicitly `ready-for-agent`.
+
+## Workflow-readiness labels
+
+See [`triage-labels.md`](triage-labels.md) for what each of the five canonical labels means and
+how they map onto {{TRACKER_LABEL}}'s native labels/tags/states.

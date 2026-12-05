@@ -1,0 +1,22 @@
+#!/usr/bin/env node
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Thin launcher so `agentflow` works whether the package was built (dist/cli.js)
+// or is being run straight from a cloned checkout (src/cli.ts, via tsx).
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const distEntry = path.join(root, "dist", "cli.js");
+const srcEntry = path.join(root, "src", "cli.ts");
+const args = process.argv.slice(2);
+
+const result = existsSync(distEntry)
+  ? spawnSync(process.execPath, [distEntry, ...args], { stdio: "inherit" })
+  : spawnSync(
+      process.execPath,
+      [path.join(root, "node_modules", "tsx", "dist", "cli.mjs"), srcEntry, ...args],
+      { stdio: "inherit", cwd: process.cwd() },
+    );
+
+process.exit(result.status ?? 1);

@@ -1,0 +1,25 @@
+{
+  "name": "agentflow",
+  "version": "0.1.0",
+  "description": "Ticket-driven, evidence-gated AI agent development loop: scaffold the docs/tracker discipline an agent needs to work tickets unattended, and prove each one with a recorded browser run before it can be marked done.",
+  "license": "UNLICENSED",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "agentflow": "./bin/agentflow"
+  },
+  "scripts": {
+    "agentflow": "tsx src/cli.ts"
+  },
+  "dependencies": {
+    "commander": "^12.1.0",
+    "js-yaml": "^4.1.0",
+    "playwright": "^1.48.0"
+  },
+  "devDependencies": {
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^22.7.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}
