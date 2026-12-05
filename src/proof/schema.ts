@@ -18,6 +18,7 @@ export interface Locator {
 
 export type Step =
   | { action: "goto"; path: string }
+  | { action: "clear_cookies" }
   | { action: "click"; locator: Locator; timeoutMs?: number }
   | { action: "fill"; locator: Locator; value: string; timeoutMs?: number }
   | { action: "wait"; locator?: Locator; text?: string; timeoutMs?: number; forNetworkIdle?: boolean }

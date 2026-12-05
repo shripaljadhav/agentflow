@@ -35,6 +35,13 @@ Zips the session's video, trace, screenshots, and verdict into one file at `path
 what `ticket attach-evidence` calls internally before uploading; use it directly if you want to
 inspect or share a bundle without going through a tracker.
 
+## `clear_cookies`
+
+Ends whatever session is active in the browser, without depending on the product having its
+own sign-out endpoint. Useful for testing a sign-in flow right after creating the account in
+the same run: `goto` → sign up (lands signed in) → `clear_cookies` → test sign-in from a clean
+slate — all in one spec, without needing a second browser context.
+
 ## Locator fields (used inside `click`/`fill`/`wait`/`assert_text`/`assert_value` steps)
 
 | Field | Resolves to |

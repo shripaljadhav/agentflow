@@ -116,6 +116,13 @@ async function runStep(page: Page, baseUrl: string, step: Step): Promise<void> {
       await page.goto(new URL(step.path, baseUrl).toString());
       return;
 
+    case "clear_cookies":
+      // Ends whatever session is active, without depending on the product
+      // having its own sign-out endpoint yet — useful for testing a sign-in
+      // flow cleanly right after creating the account in the same session.
+      await page.context().clearCookies();
+      return;
+
     case "click":
       await buildLocator(page, step.locator).first().click({ timeout });
       return;
