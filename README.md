@@ -1,41 +1,68 @@
 # AgentFlow
 
-A ticket-driven, evidence-gated development loop an AI coding agent can run unattended:
+**A ticket-driven, evidence-gated development loop an AI coding agent can run unattended.**
 
-1. A ticket tagged `ready-for-agent` means "fully specified, no clarification needed."
-2. The agent reads your project's vocabulary (`CONTEXT.md`) and past decisions (`docs/adr/`),
-   then implements the ticket — never redefining what it asks for.
-3. Nothing is marked done until `agentflow proof` has driven a real browser through the
-   ticket's acceptance criteria, recorded video + a full trace, and that evidence has been
-   verified and attached to the ticket.
+In plain language: tickets get written clearly enough that an agent doesn't need to ask
+follow-up questions, the agent implements exactly what the ticket says, and nothing is ever
+marked "done" until a real browser has actually clicked through the feature, recorded a video
+of itself doing it, and that video is attached to the ticket. No self-certification allowed —
+the tool itself refuses to close a ticket without a passing, verified recording attached.
 
-This is a generalized, open-source re-implementation of a pattern observed in production use
-on another project (Azure DevOps + a commercial `visual-agent` CLI). AgentFlow reproduces the
-same loop with: a pluggable tracker adapter (ships with GitHub Issues, Jira, Linear, and Azure
-DevOps Boards — add your own in one file), and a Playwright-based proof runner instead of a
-licensed third-party service, so the whole loop is self-hostable with no external dependency
-beyond the tracker itself.
+This is a generalized, open-source re-implementation of a pattern first seen in production use
+on a project that paired Azure DevOps Boards with a commercial `visual-agent` CLI. AgentFlow
+reproduces the same loop for **any** tracker (GitHub Issues, Jira, Linear, Azure DevOps Boards,
+or your own) with a Playwright-based proof runner instead of a licensed service, so the whole
+thing is free, self-hostable, and has no dependency beyond your own tracker.
 
-## What's in here
+---
 
-| Path | What it is |
-|---|---|
-| [`skills/agentflow/SKILL.md`](skills/agentflow/SKILL.md) | The Claude Code skill — load this into a project (or a Claude Code plugin install) and an agent knows the whole workflow. |
-| [`src/cli.ts`](src/cli.ts) | The `agentflow` CLI: `init`, `ticket …`, `proof …`. |
-| [`src/trackers/`](src/trackers/) | The tracker adapter interface + GitHub/Jira/Linear/Azure DevOps implementations. |
-| [`src/proof/`](src/proof/) | The Playwright-based proof runner, evidence bundler, and local verifier. |
-| [`templates/`](templates/) | What `agentflow init` writes into a target project (`AGENTS.md`, `CONTEXT.md`, `docs/adr/`, `docs/agents/*.md`). |
-| [`examples/acceptance.example.yaml`](examples/acceptance.example.yaml) | A starting point for writing your own acceptance specs. |
+## Who is this for?
 
-## Quick start
+Pick the section that matches what you're trying to do right now:
+
+- **["I want to add this to a project of mine"](#1-adding-agentflow-to-your-project)** — most people start here.
+- **["I'm an AI coding agent, and someone pointed me at this repo"](#2-if-youre-an-ai-agent)**
+- **["My tracker isn't GitHub/Jira/Linear/Azure DevOps"](#3-adding-a-tracker-this-doesnt-ship-with)**
+- **["I want to understand how it works under the hood / contribute"](#4-how-it-works-under-the-hood)**
+
+---
+
+## 0. Install AgentFlow itself
+
+This is a one-time setup on your machine (or CI runner) — you do this once, not once per
+project.
 
 ```bash
+git clone https://github.com/shripaljadhav/agentflow.git
+cd agentflow
 npm install
-npx playwright install chromium   # one-time browser download
+npx playwright install chromium   # one-time browser download, needed for `agentflow proof`
+npm link                          # makes the `agentflow` command work from any folder
+```
 
-# In the target project you want this workflow on:
-cd /path/to/your/project
-node /path/to/agentflow/bin/agentflow init \
+After `npm link`, open a **new** terminal and confirm it worked:
+
+```bash
+agentflow --help
+```
+
+If that prints a list of commands from any folder (not just this one), you're set. If you'd
+rather not run `npm link`, every command below also works by calling the binary via its full
+path instead: `node /path/to/agentflow/bin/agentflow <command>`.
+
+---
+
+## 1. Adding AgentFlow to your project
+
+Works on a brand-new project or one with years of history — it only ever creates files that
+don't already exist, and tells you which ones it left alone.
+
+### Step 1 — Run `init` from inside your project
+
+```bash
+cd ~/code/your-project
+
+agentflow init \
   --tracker github \
   --project-name "Your Project" \
   --app-url http://localhost:3000 \
@@ -43,46 +70,170 @@ node /path/to/agentflow/bin/agentflow init \
   --tracker-config '{"repo":"your-org/your-repo"}'
 ```
 
-This writes `agentflow.config.json`, `AGENTS.md`, `CONTEXT.md`, `docs/adr/0000-template.md`,
-and `docs/agents/{issue-tracker,triage-labels,domain,proof}.md` into the target project —
-never overwriting a file that already exists there.
+`--tracker` is one of `github`, `jira`, `linear`, `azure-devops`. The right shape for
+`--tracker-config` depends on which one:
 
-From then on, point an AI coding agent at the project with the `agentflow` skill loaded (see
-[Installing the skill](#installing-the-skill)) and tell it to pick up a `ready-for-agent`
-ticket. See [`docs/getting-started.md`](docs/getting-started.md) for the full walkthrough.
+| Tracker | `--tracker-config` JSON | Extra env vars needed |
+|---|---|---|
+| `github` | `{"repo": "owner/name"}` | none — reuses your existing `gh auth login` session |
+| `azure-devops` | `{"organization": "https://dev.azure.com/org", "project": "project-name"}` | none — reuses your existing `az login` session |
+| `jira` | `{"baseUrl": "https://org.atlassian.net", "projectKey": "KEY"}` | `JIRA_EMAIL`, `JIRA_API_TOKEN` |
+| `linear` | `{"teamId": "team-id-or-key"}` | `LINEAR_API_KEY` |
 
-## Installing the skill
+This writes 8 files into your project and never touches anything already there:
 
-Copy or symlink `skills/agentflow` into the target environment's skills directory (for Claude
-Code: `.claude/skills/agentflow`), or package this repo as a plugin per
-`.claude-plugin/plugin.json` — **verify that manifest against your Claude Code version's
-current plugin schema before publishing it to a marketplace**; it's written to the shape
-documented at the time this was built and may need adjusting as that schema evolves.
+```
+AGENTS.md                        ← the rulebook an agent reads first
+CONTEXT.md                       ← your project's glossary (starts empty, fills in over time)
+docs/adr/0000-template.md        ← copy this to record a real decision
+docs/agents/issue-tracker.md     ← how to talk to your tracker through agentflow
+docs/agents/triage-labels.md     ← what the 5 canonical labels mean
+docs/agents/domain.md            ← how to use CONTEXT.md/ADRs before coding
+docs/agents/proof.md             ← how to write and run an acceptance spec
+agentflow.config.json            ← the settings you just passed, saved for next time
+```
 
-## Adding a tracker this doesn't ship with
+### Step 2 — Create your five triage labels on the tracker (one-time, per repo)
 
-Implement [`TrackerAdapter`](src/trackers/types.ts) in one new file under `src/trackers/`, map
-the five canonical labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`,
-`wontfix`) onto that tracker's native label/tag/state mechanism, and add one case to
-[`src/trackers/registry.ts`](src/trackers/registry.ts). Nothing else in the CLI, the proof
-runner, or the skill needs to change — see [`docs/tracker-adapters.md`](docs/tracker-adapters.md).
+AgentFlow speaks in five canonical labels no matter which tracker you use:
+`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. Create them with
+your tracker's own tooling, e.g. for GitHub:
 
-## Honest limitations (read before trusting this in place of the commercial version)
+```bash
+gh label create ready-for-agent --color "0E8A16" --description "Fully specified, ready for an AFK agent"
+gh label create needs-triage    --color "D93F0B" --description "Maintainer needs to evaluate this issue"
+gh label create needs-info      --color "FBCA04" --description "Waiting on reporter for more information"
+gh label create ready-for-human --color "1D76DB" --description "Requires human implementation"
+gh label create wontfix         --color "FFFFFF" --description "Will not be actioned"
+```
 
-- **`proof verify` is a local integrity check**, not a tamper-proof third-party attestation.
-  It confirms the video/trace exist, are non-empty, and match the recorded verdict — it does
-  not prove the session wasn't replayed or doctored by someone with filesystem access. If your
-  org needs that stronger guarantee, pair it with uploading the raw session directory to
-  storage you don't control, and treat that upload — not the local `verified: true` — as the
-  real gate.
-- **The locator vocabulary is a close analogue, not a byte-for-byte reimplementation**, of the
-  `tag`/`role`/`name`/`text`/`testId`/`hrefIncludes`/`inputType`/`nthOf` rules it was modeled
-  on. Expect to extend `src/proof/runner.ts`'s `buildLocator` for cases it doesn't yet handle.
-  cleanly.
-- **GitHub Issues has no native attachment API**, so evidence there is pushed to an orphan git
-  branch and linked rather than attached the way Jira/Linear/Azure DevOps can do directly. If
-  your repo's branch protection or size limits make that unworkable, swap in your own storage
-  (S3, a Gist, etc.) in `src/trackers/github.ts`'s `attachFile`.
-- **`ticket create` is a stub** — ticket creation conventions (templates, required fields,
-  hierarchy) vary too much per tracker/org to generalize safely; use your tracker's native
-  create flow, or fill this in for your own adapter.
+(Jira/Linear/Azure DevOps don't need this step — those labels/tags get created automatically
+the first time AgentFlow applies them.)
+
+### Step 3 — Write a real ticket, tag it `ready-for-agent`
+
+A ticket an agent can pick up unattended needs, at minimum: what already exists, what's
+missing, and acceptance criteria written as `Given / when / then`. See
+[`docs/agents/issue-tracker.md`](templates/docs/agents/issue-tracker.md.tmpl) (generated into
+your project by `init`) for the exact shape.
+
+### Step 4 — Point an agent at it, or do the loop yourself
+
+```bash
+agentflow ticket list --label ready-for-agent     # find work
+agentflow ticket show <id>                        # read it fully
+agentflow ticket claim <id>                       # marks it in-progress on the real tracker
+```
+
+Implement the change. Then write an acceptance spec (copy
+[`examples/acceptance.example.yaml`](examples/acceptance.example.yaml)) describing the ticket's
+criteria as browser steps, and run the proof:
+
+```bash
+agentflow proof run docs/evidence/<ticket-id>-<slug>/acceptance.yaml --headless=false
+```
+
+Watch it the first few times — that's how you catch a spec that technically passes against the
+wrong element. Once it passes:
+
+```bash
+agentflow proof verify <sessionId>                        # must print "verified": true
+agentflow ticket attach-evidence <ticket-id> <sessionId>  # attaches video+trace, posts a verdict comment
+agentflow ticket resolve <ticket-id> --session <sessionId>
+```
+
+That last command **physically refuses to run** unless the session you point it at passed and
+verified — this isn't a convention you have to remember, it's enforced in the code
+([`src/cli.ts`](src/cli.ts)'s `ticket resolve` command).
+
+### A ticket with no browser surface?
+
+Backend-only work (an engine, a migration, infra) has nothing to click through. For those:
+attach whatever evidence you do have — test output, a CI run link, logs — via
+`tracker.addComment`/`attachFile` directly, say plainly in the comment why `agentflow proof`
+didn't apply, and only then resolve. Never resolve with zero evidence of any kind.
+
+---
+
+## 2. If you're an AI agent
+
+Load [`skills/agentflow/SKILL.md`](skills/agentflow/SKILL.md) — either by copying/symlinking
+`skills/agentflow` into your skills directory (for Claude Code: `.claude/skills/agentflow`), or
+via a plugin install using [`.claude-plugin/plugin.json`](.claude-plugin/plugin.json). That file
+is the actual playbook: when to run `init`, how to pick up a ticket, when a proof run applies,
+and three hard rules it states explicitly:
+
+- Never invent or relax a ticket's acceptance criteria to make implementation easier.
+- Never resolve a ticket without a verified, passing proof session attached (or an explicit,
+  stated reason the gate doesn't apply).
+- Never authenticate a tracker on the human's behalf — if a command fails on missing
+  credentials, say so and stop.
+
+---
+
+## 3. Adding a tracker this doesn't ship with
+
+Everything AgentFlow does to a tracker goes through one interface:
+[`TrackerAdapter`](src/trackers/types.ts). To add one that isn't built in:
+
+1. Create `src/trackers/<name>.ts` implementing `TrackerAdapter`.
+2. Decide how the five canonical labels map onto that tracker's native label/tag/state
+   mechanism.
+3. Add one `case "<name>":` to [`src/trackers/registry.ts`](src/trackers/registry.ts).
+
+Nothing in the CLI, the proof runner, or the skill needs to change — they only ever call
+through the interface. Full reference: [`docs/tracker-adapters.md`](docs/tracker-adapters.md).
+
+---
+
+## 4. How it works under the hood
+
+| Path | What it is |
+|---|---|
+| [`skills/agentflow/SKILL.md`](skills/agentflow/SKILL.md) | The Claude Code skill — the playbook an AI agent follows. |
+| [`src/cli.ts`](src/cli.ts) | The `agentflow` CLI: `init`, `ticket …`, `proof …`. |
+| [`src/trackers/`](src/trackers/) | The tracker adapter interface + GitHub/Jira/Linear/Azure DevOps implementations. |
+| [`src/proof/`](src/proof/) | The Playwright-based proof runner ([`runner.ts`](src/proof/runner.ts)), evidence bundler ([`evidence.ts`](src/proof/evidence.ts)), and local verifier ([`verify.ts`](src/proof/verify.ts)). |
+| [`src/init/scaffold.ts`](src/init/scaffold.ts) | The pure template-filler behind `agentflow init` — no project-scanning, just substitutes the flags you pass into the files in [`templates/`](templates/). |
+| [`templates/`](templates/) | What `agentflow init` writes into a target project. |
+| [`examples/acceptance.example.yaml`](examples/acceptance.example.yaml) | A starting point for writing your own acceptance specs. |
+
+**Important mechanical note:** `agentflow init` does not scan your project to guess the tracker,
+app URL, or boot command — those are only ever whatever you pass as flags (or whatever an agent
+following the skill infers from your `package.json`/`docker-compose.yml` before asking you).
+The templates it writes ([`templates/AGENTS.md.tmpl`](templates/AGENTS.md.tmpl) etc.) are the
+same generic rulebook for every project; only your domain-specific `CONTEXT.md` and `docs/adr/`
+are meant to fill in over time, on purpose, rather than being guessed upfront.
+
+Full command reference for the proof runner: [`docs/proof-cli.md`](docs/proof-cli.md).
+Getting-started walkthrough: [`docs/getting-started.md`](docs/getting-started.md).
+
+---
+
+## Honest limitations (read this before trusting it in place of a commercial equivalent)
+
+- **`proof verify` is a local integrity check, not a tamper-proof third-party attestation.** It
+  confirms the video/trace exist, are non-empty, and match the recorded verdict — it does not
+  prove the session wasn't replayed or doctored by someone with filesystem access. If your org
+  needs that stronger guarantee, pair it with uploading the raw session directory to storage
+  you don't control, and treat that upload — not the local `verified: true` — as the real gate.
+- **The locator vocabulary (`tag`/`role`/`name`/`text`/`testId`/`hrefIncludes`/`inputType`/`nthOf`)
+  is a close analogue, not a byte-for-byte reimplementation**, of the rules it was modeled on.
+  Extend [`src/proof/runner.ts`](src/proof/runner.ts)'s `buildLocator` for cases it doesn't
+  handle yet.
+- **GitHub Issues has no native attachment API**, so evidence there is pushed as a parentless
+  commit to a new branch (via `git hash-object`/`mktree`/`commit-tree` — deliberately never
+  touching your working tree, HEAD, or index) and linked, rather than attached the way
+  Jira/Linear/Azure DevOps can do directly. If your repo's size limits make that unworkable,
+  swap in your own storage (S3, a Gist, etc.) in [`src/trackers/github.ts`](src/trackers/github.ts)'s `attachFile`.
+- **`ticket create` is intentionally a stub** — creation conventions (templates, required
+  fields, hierarchy) vary too much per tracker/org to generalize safely. Use your tracker's
+  native create flow.
+- **No auto-detection of your project's app URL / boot command / tracker** — see the note under
+  "How it works under the hood" above. If you want this, it's a reasonable thing to add to
+  [`src/init/scaffold.ts`](src/init/scaffold.ts) — contributions welcome.
+
+## License
+
+[MIT](LICENSE) — clone it, use it, modify it, ship it, in a personal project or a company one.
+Attribution appreciated but not required beyond keeping the license file.

@@ -2,7 +2,11 @@
   "name": "agentflow",
   "version": "0.1.0",
   "description": "Ticket-driven, evidence-gated AI agent development loop: scaffold the docs/tracker discipline an agent needs to work tickets unattended, and prove each one with a recorded browser run before it can be marked done.",
-  "license": "UNLICENSED",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/shripaljadhav/agentflow.git"
+  },
   "private": true,
   "type": "module",
   "bin": {
