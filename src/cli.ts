@@ -3,8 +3,9 @@ import { Command } from "commander";
 import path from "node:path";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { scaffoldProject } from "./init/scaffold.js";
-import { loadConfig, sessionsDir } from "./config.js";
+import { loadConfig, sessionsDir, type AgentFlowConfig } from "./config.js";
 import { buildTracker } from "./trackers/registry.js";
+import type { TrackerAdapter } from "./trackers/types.js";
 import { assertValidSpec } from "./proof/schema.js";
 import { runAcceptance, type SessionResult } from "./proof/runner.js";
 import { verifySession } from "./proof/verify.js";
@@ -13,6 +14,23 @@ import yaml from "js-yaml";
 
 const program = new Command();
 program.name("agentflow").description("Ticket-driven, evidence-gated AI agent development loop.");
+
+/**
+ * Builds the configured tracker adapter and checks it can actually be reached
+ * (authenticated, right repo/project, etc.) before letting a command proceed.
+ * Without this, an unauthenticated `gh`/`az`/missing API token surfaces as a
+ * raw, unreadable Node stack trace from deep inside child_process — this turns
+ * that into one clear line naming the problem and exits cleanly instead.
+ */
+async function requireTracker(config: AgentFlowConfig): Promise<TrackerAdapter> {
+  const tracker = buildTracker(config);
+  const access = await tracker.checkAccess();
+  if (!access.ok) {
+    console.error(`Cannot reach the "${config.tracker}" tracker: ${access.reason}`);
+    process.exit(1);
+  }
+  return tracker;
+}
 
 // ---------------------------------------------------------------- init ----
 
@@ -51,7 +69,7 @@ ticket
   .command("show <id>")
   .description("Fetch one ticket")
   .action(async (id) => {
-    const tracker = buildTracker(loadConfig());
+    const tracker = await requireTracker(loadConfig());
     console.log(JSON.stringify(await tracker.getTicket(id), null, 2));
   });
 
@@ -60,7 +78,7 @@ ticket
   .description("List tickets by canonical triage label")
   .requiredOption("--label <label>", "needs-triage | needs-info | ready-for-agent | ready-for-human | wontfix")
   .action(async (opts) => {
-    const tracker = buildTracker(loadConfig());
+    const tracker = await requireTracker(loadConfig());
     const refs = await tracker.listByLabel(opts.label);
     for (const r of refs) console.log(`${r.id}\t${r.url ?? ""}`);
     if (refs.length === 0) console.log(`(no tickets tagged "${opts.label}")`);
@@ -70,7 +88,7 @@ ticket
   .command("claim <id>")
   .description("Mark a ticket in progress (the session's first write, per the wayfinder claim pattern)")
   .action(async (id) => {
-    const tracker = buildTracker(loadConfig());
+    const tracker = await requireTracker(loadConfig());
     await tracker.removeLabel(id, "ready-for-agent").catch(() => undefined);
     await tracker.markInProgress(id);
     console.log(`Claimed ${id}.`);
@@ -80,7 +98,7 @@ ticket
   .command("comment <id> <body>")
   .description("Post a progress note, question, or gap/conflict flag")
   .action(async (id, body) => {
-    const tracker = buildTracker(loadConfig());
+    const tracker = await requireTracker(loadConfig());
     await tracker.addComment(id, body);
     console.log(`Commented on ${id}.`);
   });
@@ -90,7 +108,7 @@ ticket
   .description("Verify a proof session, bundle it, and attach it to the ticket with a verdict comment")
   .action(async (id, sessionId) => {
     const config = loadConfig();
-    const tracker = buildTracker(config);
+    const tracker = await requireTracker(config);
     const sessionDir = path.join(sessionsDir(), sessionId);
     const session = JSON.parse(await readFile(path.join(sessionDir, "verdict.json"), "utf-8")) as SessionResult;
 
@@ -133,7 +151,7 @@ ticket
   .requiredOption("--session <sessionId>", "The verified, passing proof session to resolve against")
   .action(async (id, opts) => {
     const config = loadConfig();
-    const tracker = buildTracker(config);
+    const tracker = await requireTracker(config);
     const sessionDir = path.join(sessionsDir(), opts.session);
     const session = JSON.parse(await readFile(path.join(sessionDir, "verdict.json"), "utf-8")) as SessionResult;
     const verdict = await verifySession(session);
@@ -202,4 +220,10 @@ proof
     console.log(`Exported to ${opts.out}`);
   });
 
-program.parseAsync(process.argv);
+program.parseAsync(process.argv).catch((err: Error) => {
+  // Last-resort safety net: any error that isn't already handled with a clean
+  // message (missing config, a failed tracker call, a bad spec file, etc.)
+  // lands here instead of printing a raw Node stack trace.
+  console.error(`agentflow: ${err.message ?? err}`);
+  process.exitCode = 1;
+});
