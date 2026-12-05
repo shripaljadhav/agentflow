@@ -10,6 +10,10 @@ import { assertValidSpec } from "./proof/schema.js";
 import { runAcceptance, type SessionResult } from "./proof/runner.js";
 import { verifySession } from "./proof/verify.js";
 import { exportEvidence, exportEvidenceWithoutTrace, fileSizeMB } from "./proof/evidence.js";
+import { assertValidPlan } from "./plan/schema.js";
+import { seedPlan, describeSeedResult } from "./plan/seed.js";
+import { planStatus, renderPlanStatus } from "./plan/status.js";
+import { statePathFor } from "./plan/state.js";
 import yaml from "js-yaml";
 
 const program = new Command();
@@ -218,6 +222,32 @@ proof
     const session = JSON.parse(await readFile(path.join(sessionDir, "verdict.json"), "utf-8")) as SessionResult;
     await exportEvidence(session, opts.out);
     console.log(`Exported to ${opts.out}`);
+  });
+
+// ---------------------------------------------------------------- plan ----
+
+const plan = program.command("plan").description("Turn a structured Epic/Feature/Story breakdown into real tickets, resumably");
+
+plan
+  .command("seed <planFile>")
+  .description("Create every ticket in a plan file that doesn't already exist yet (safe to re-run after a crash or expired token)")
+  .action(async (planFile) => {
+    const config = loadConfig();
+    const tracker = await requireTracker(config);
+    const spec = assertValidPlan(yaml.load(await readFile(planFile, "utf-8")));
+    const result = await seedPlan(spec, tracker, statePathFor(planFile));
+    console.log(describeSeedResult(result));
+  });
+
+plan
+  .command("status <planFile>")
+  .description("Show exactly what's created, done, in flight, and still pending from a plan file")
+  .action(async (planFile) => {
+    const config = loadConfig();
+    const tracker = await requireTracker(config);
+    const spec = assertValidPlan(yaml.load(await readFile(planFile, "utf-8")));
+    const report = await planStatus(spec, tracker, statePathFor(planFile));
+    console.log(renderPlanStatus(report));
   });
 
 program.parseAsync(process.argv).catch((err: Error) => {

@@ -1,0 +1,63 @@
+# From a plain-language idea to real tickets
+
+This is the workflow for starting {{PROJECT_NAME}} from a plain-language description instead
+of an existing codebase. Be clear about what's automated here and what isn't: **writing the
+brief, the architecture, and each story's acceptance criteria still takes real judgement from
+whoever (human or agent) is doing the planning.** What AgentFlow adds is a durable, resumable
+structure for that work once it's written — so a crashed session or an expired auth token never
+means starting the breakdown over, and no ticket silently gets created twice.
+
+## 1. Write the product brief
+
+Fill in [`docs/product-brief.md`](product-brief.md): what it is, who it's for, why it needs to
+exist, what's explicitly out of scope. This should come out of a real conversation with
+whoever has the idea — don't generate it from one sentence and move on.
+
+## 2. Write the architecture
+
+Fill in [`docs/architecture.md`](architecture.md): the system's moving parts and how they talk
+to each other, and a real ADR in [`docs/adr/`](adr/) for each actual decision (which stack, how
+data is stored, how auth works, etc.) — copy [`docs/adr/0000-template.md`](adr/0000-template.md)
+for each one.
+
+## 3. Break it into a plan file
+
+Write a YAML file following [`examples/plan.example.yaml`](https://github.com/shripaljadhav/agentflow/blob/main/examples/plan.example.yaml)'s
+shape: Epics (map these onto real pieces of the architecture), each with Features, each with
+Stories. Every story needs real `acceptanceCriteria` written as `Given/when/then` — a story
+without them can never be `ready-for-agent`, by design. Use `dependsOn` to record real ordering
+constraints (you can't test sign-in before sign-up exists, etc.).
+
+Keep the first pass small — a handful of epics, enough stories to get the product's spine
+working end to end — rather than trying to fully specify everything up front. It's normal, and
+expected, to write a second plan file later for the next slice once the first one is underway.
+
+## 4. Seed it into real tickets
+
+```bash
+agentflow plan seed docs/plan/<name>.yaml
+```
+
+This creates every epic, feature, and story as a real ticket on {{TRACKER_LABEL}}, in the
+right hierarchy, with dependency links where you specified them, and `ready-for-agent` applied
+to every story that's fully specified. **This is safe to interrupt and re-run.** If the process
+dies, the token expires, or you just stop partway through a 50-ticket plan — running the exact
+same command again picks up exactly where it left off. Nothing gets re-created.
+
+## 5. Check progress, any time, from anywhere
+
+```bash
+agentflow plan status docs/plan/<name>.yaml
+```
+
+This is the actual "resume" command: a fresh session (new terminal, new day, a different
+machine) with no memory of what happened before can run this and immediately see what's been
+created, what's done, what's blocked on an unresolved dependency, and what's still pending
+creation — all read live from the plan file plus the real tracker, never from anyone's memory.
+
+## 6. Work the stories, one at a time
+
+From here it's the exact loop in [`AGENTS.md`](../AGENTS.md): `agentflow ticket list --label
+ready-for-agent` to find unblocked work, claim it, implement it, prove it with
+`agentflow proof run`, attach the evidence, resolve it. `plan status`'s `blockedBy` column tells
+you (or an agent) which stories aren't safe to start yet.

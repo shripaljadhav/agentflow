@@ -1,0 +1,46 @@
+# Example plan for `agentflow plan seed`. Copy this, replace it with your
+# own Epic -> Feature -> Story breakdown, and run:
+#
+#   agentflow plan seed your-plan.yaml
+#   agentflow plan status your-plan.yaml   # any time, including after a restart
+#
+# Every id must be unique across the WHOLE plan, not just within its parent —
+# that's what dependsOn references and the resume checkpoint key off.
+
+product: "Example Product"
+summary: >
+  A one-paragraph description of what's being built and for whom. This is
+  prose written by a human (or an agent, with a human reviewing it) during
+  the planning conversation — AgentFlow does not generate this from a single
+  sentence on its own.
+
+epics:
+  - id: E1
+    title: "Accounts & Access"
+    description: "Everything needed for a person to sign up, sign in, and manage their own account."
+    features:
+      - id: F1.1
+        title: "Sign up and sign in"
+        description: "The baseline auth flow every other feature depends on."
+        stories:
+          - id: S1.1.1
+            title: "Sign up with email and password"
+            userStory: "As a new visitor, I want to create an account with my email and a password, so that I can start using the product."
+            requirements:
+              - "Email must be unique across all accounts."
+              - "Password must be at least 12 characters."
+            businessRules:
+              - "Passwords are hashed, never stored or logged in plain text."
+            acceptanceCriteria:
+              - "Given a new email and a valid password, when the visitor submits the sign-up form, then an account is created and they land on the dashboard signed in."
+              - "Given an email that's already registered, when the visitor submits the sign-up form, then they see a clear error and no second account is created."
+            readyForAgent: true
+
+          - id: S1.1.2
+            title: "Sign in with email and password"
+            userStory: "As a returning user, I want to sign in with my email and password, so that I can access my account."
+            acceptanceCriteria:
+              - "Given correct credentials, when the user submits the sign-in form, then they land on the dashboard signed in."
+              - "Given an incorrect password, when the user submits the sign-in form, then they see a clear error and remain signed out."
+            dependsOn: ["S1.1.1"] # you can't test signing in until signing up exists
+            readyForAgent: true

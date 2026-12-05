@@ -1,0 +1,30 @@
+# {{PROJECT_NAME}} — Architecture
+
+> Scaffolded empty by `agentflow init`. Fill this in once the product brief is agreed and before
+> writing the plan breakdown — the plan's epics should map onto real pieces of this, not the
+> other way around.
+
+## System shape
+
+What are the moving parts (backend, frontend, mobile, background jobs, a data store, external
+services) and how do they talk to each other? A simple diagram in words is enough at this
+stage — detail belongs in ADRs once a specific decision is actually made.
+
+## Key decisions
+
+Record each real architectural decision as its own file in [`docs/adr/`](adr/) (copy
+[`docs/adr/0000-template.md`](adr/0000-template.md)) rather than listing them here — this
+section just links to them as they accumulate:
+
+- _(none yet — add a link here each time a real decision gets made and recorded as an ADR)_
+
+## Non-functional constraints
+
+Anything that shapes design decisions beyond "what feature does what": expected scale,
+latency/availability requirements, compliance/data-residency constraints, budget limits.
+
+## How this feeds the plan
+
+Each Epic in the plan file should correspond to a real piece of this architecture, not an
+arbitrary grouping — if an epic doesn't map onto anything here, that's a sign either this
+document or the plan needs revisiting before `agentflow plan seed` runs.

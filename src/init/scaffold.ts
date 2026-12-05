@@ -71,6 +71,11 @@ export async function scaffoldProject(opts: InitOptions): Promise<{ created: str
     await writeIfAbsent(path.join(opts.projectRoot, "docs", "agents", name), rendered, created, skipped);
   }
 
+  for (const name of ["product-brief.md", "architecture.md", "idea-to-production.md"]) {
+    const rendered = render(readFileSync(path.join(TEMPLATES_ROOT, "docs", `${name}.tmpl`), "utf-8"), vars);
+    await writeIfAbsent(path.join(opts.projectRoot, "docs", name), rendered, created, skipped);
+  }
+
   const config: AgentFlowConfig = {
     tracker: opts.tracker,
     trackerConfig: opts.trackerConfig,

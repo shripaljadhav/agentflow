@@ -1,7 +1,13 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { readFile } from "node:fs/promises";
-import type { AttachmentUpload, Ticket, TicketRef, TrackerAdapter, TriageLabel } from "./types.js";
+import type { AttachmentUpload, CreateTicketInput, Ticket, TicketRef, TrackerAdapter, TriageLabel } from "./types.js";
+
+const WORK_ITEM_TYPE: Record<CreateTicketInput["kind"], string> = {
+  epic: "Epic",
+  feature: "Feature",
+  story: "User Story",
+};
 
 const exec = promisify(execFile);
 
@@ -48,6 +54,38 @@ export class AzureDevOpsAdapter implements TrackerAdapter {
           `A human needs to run "az login" first — this adapter never attempts sign-in itself.`,
       };
     }
+  }
+
+  async createTicket(input: CreateTicketInput): Promise<TicketRef> {
+    // Azure DevOps has real, native Epic/Feature/User Story types and a real
+    // parent relation — the closest built-in fit of the four trackers.
+    const json = await this.az([
+      "boards",
+      "work-item",
+      "create",
+      "--type",
+      WORK_ITEM_TYPE[input.kind],
+      "--title",
+      input.title,
+      "--description",
+      input.body,
+      ...(input.labels?.length ? ["--fields", `System.Tags=${input.labels.join(";")}`] : []),
+      "-o",
+      "json",
+    ]);
+    const data = JSON.parse(json);
+    const id = String(data.id);
+    if (input.parentId) {
+      await this.az(["boards", "work-item", "relation", "add", "--id", id, "--relation-type", "parent", "--target-id", input.parentId]);
+    }
+    return { id, url: data._links?.html?.href };
+  }
+
+  async linkDependency(id: string, dependsOnId: string): Promise<void> {
+    // System.LinkTypes.Dependency-Reverse — "Predecessor" in the mbg-fms
+    // convention this adapter was modeled on: id (Successor) is blocked by
+    // dependsOnId (Predecessor).
+    await this.az(["boards", "work-item", "relation", "add", "--id", id, "--relation-type", "predecessor", "--target-id", dependsOnId]);
   }
 
   async getTicket(id: string): Promise<Ticket> {

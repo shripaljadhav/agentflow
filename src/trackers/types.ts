@@ -32,6 +32,17 @@ export interface Ticket extends TicketRef {
   assignee?: string;
 }
 
+export type TicketKind = "epic" | "feature" | "story";
+
+export interface CreateTicketInput {
+  kind: TicketKind;
+  title: string;
+  body: string;
+  labels?: string[];
+  /** Tracker-native id of the containing epic/feature, if any. */
+  parentId?: string;
+}
+
 export interface AttachmentUpload {
   /** Local path to the file to attach (e.g. the proof evidence zip). */
   filePath: string;
@@ -54,6 +65,23 @@ export interface TrackerAdapter {
    * Adapters translate the canonical label to whatever the tracker calls it.
    */
   listByLabel(label: TriageLabel): Promise<TicketRef[]>;
+
+  /**
+   * Create a new ticket of the given kind, linked under parentId if given.
+   * Used by `agentflow plan seed` to turn a PlanSpec into real tickets with
+   * real hierarchy — how "kind" and "parentId" are realized is tracker-
+   * specific (native epic/feature/story types on Azure DevOps, parent-field
+   * links on Jira/Linear, labels + a body reference on GitHub). See
+   * docs/idea-to-production.md for exactly what each adapter does.
+   */
+  createTicket(input: CreateTicketInput): Promise<TicketRef>;
+
+  /**
+   * Record that `id` depends on (is blocked by) `dependsOnId` — however the
+   * tracker represents that (a real dependency link, an issue relation, or a
+   * comment on trackers with no native concept of it).
+   */
+  linkDependency(id: string, dependsOnId: string): Promise<void>;
 
   /** Add (never remove) a canonical triage label on a ticket. */
   addLabel(id: string, label: TriageLabel): Promise<void>;

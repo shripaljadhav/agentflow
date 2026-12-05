@@ -20,10 +20,11 @@ thing is free, self-hostable, and has no dependency beyond your own tracker.
 
 Pick the section that matches what you're trying to do right now:
 
-- **["I want to add this to a project of mine"](#1-adding-agentflow-to-your-project)** — most people start here.
-- **["I'm an AI coding agent, and someone pointed me at this repo"](#2-if-youre-an-ai-agent)**
-- **["My tracker isn't GitHub/Jira/Linear/Azure DevOps"](#3-adding-a-tracker-this-doesnt-ship-with)**
-- **["I want to understand how it works under the hood / contribute"](#4-how-it-works-under-the-hood)**
+- **["I have an idea, not a project yet"](#2-from-a-plain-language-idea-to-real-tickets)** — a product description in plain English, turned into a brief, an architecture, and real tickets.
+- **["I want to add this to a project of mine"](#1-adding-agentflow-to-your-project)** — most people with an existing codebase start here.
+- **["I'm an AI coding agent, and someone pointed me at this repo"](#3-if-youre-an-ai-agent)**
+- **["My tracker isn't GitHub/Jira/Linear/Azure DevOps"](#4-adding-a-tracker-this-doesnt-ship-with)**
+- **["I want to understand how it works under the hood / contribute"](#5-how-it-works-under-the-hood)**
 
 ---
 
@@ -80,7 +81,7 @@ agentflow init \
 | `jira` | `{"baseUrl": "https://org.atlassian.net", "projectKey": "KEY"}` | `JIRA_EMAIL`, `JIRA_API_TOKEN` |
 | `linear` | `{"teamId": "team-id-or-key"}` | `LINEAR_API_KEY` |
 
-This writes 8 files into your project and never touches anything already there:
+This writes 11 files into your project and never touches anything already there:
 
 ```
 AGENTS.md                        ← the rulebook an agent reads first
@@ -90,6 +91,9 @@ docs/agents/issue-tracker.md     ← how to talk to your tracker through agentfl
 docs/agents/triage-labels.md     ← what the 5 canonical labels mean
 docs/agents/domain.md            ← how to use CONTEXT.md/ADRs before coding
 docs/agents/proof.md             ← how to write and run an acceptance spec
+docs/product-brief.md            ← starting from an idea? fill this in first (see section 2)
+docs/architecture.md             ← the system's moving parts and key decisions
+docs/idea-to-production.md       ← the full idea -> plan -> tickets walkthrough
 agentflow.config.json            ← the settings you just passed, saved for next time
 ```
 
@@ -155,7 +159,72 @@ didn't apply, and only then resolve. Never resolve with zero evidence of any kin
 
 ---
 
-## 2. If you're an AI agent
+## 2. From a plain-language idea to real tickets
+
+For a product that doesn't exist as code yet — "build me an app that..." — AgentFlow adds one
+more layer in front of everything above: turn the idea into a structured, resumable plan, then
+seed that plan as real tickets.
+
+**Be clear-eyed about what this is and isn't.** Writing the product brief, the architecture,
+and each story's acceptance criteria still takes real thinking — by a human, or by an agent
+doing the planning conversation properly — every single time. Nothing here generates a correct
+plan from one sentence. What AgentFlow actually adds is **durable, resumable structure**: once
+the breakdown is written, creating the tickets for it, and tracking progress on it, both
+survive a crashed process, a closed laptop, or an expired auth token without ever duplicating
+work or losing your place.
+
+### Step 1 — Write the breakdown
+
+After `agentflow init`, fill in the two docs it scaffolded: `docs/product-brief.md` (what, who,
+why, explicit non-goals) and `docs/architecture.md` (the moving parts, with real decisions
+recorded as ADRs in `docs/adr/`). Then write a plan file — copy
+[`examples/plan.example.yaml`](examples/plan.example.yaml) — breaking the product into
+Epics → Features → Stories, each story with real `Given/when/then` acceptance criteria and
+`dependsOn` for real ordering constraints. Start small: enough epics to get the product's
+spine working end to end, not a complete specification of everything up front.
+
+### Step 2 — Seed it, resumably
+
+```bash
+agentflow plan seed docs/plan/<name>.yaml
+```
+
+This creates every epic, feature, and story as a real ticket on your tracker, in the right
+hierarchy, with your dependency links applied, and `ready-for-agent` on every fully-specified
+story. **Interrupt it however you like — kill the process, close the laptop, let a token
+expire mid-run — and just run the exact same command again.** Every single creation and link is
+checkpointed to a `<planfile>.state.json` file the instant it happens, not batched at the end,
+so already-created tickets are detected and skipped; nothing is ever duplicated.
+
+### Step 3 — Check progress from anywhere, any time
+
+```bash
+agentflow plan status docs/plan/<name>.yaml
+```
+
+This is the actual answer to "if a session dies, how do we pick back up?" — a brand-new
+session, with zero memory of anything that happened before, runs this one command and sees
+exactly what's created, what's done, what's blocked on an unfinished dependency, and what's
+still pending creation, read live from the plan file and the real tracker:
+
+```
+[epic] E1 #2 Notifications — OPEN
+  [feature] F1.1 #3 Basic notification list — OPEN
+    [story] S1.1.1 #4 Show a notification bell with an unread count — OPEN
+    [story] S1.1.2 #5 Open the notification list and mark all as read — OPEN [blocked by: S1.1.1]
+
+0/2 stories done, 2/2 created, 0 not yet created.
+```
+
+### Step 4 — Work it exactly like section 1 above
+
+From here it's the same `ticket list --label ready-for-agent` → claim → implement →
+`proof run` → verify → attach → resolve loop as any other project, one unblocked story at a
+time — `plan status`'s `blocked by` column tells you which stories aren't safe to start yet.
+
+---
+
+## 3. If you're an AI agent
 
 Load [`skills/agentflow/SKILL.md`](skills/agentflow/SKILL.md) — either by copying/symlinking
 `skills/agentflow` into your skills directory (for Claude Code: `.claude/skills/agentflow`), or
@@ -171,7 +240,7 @@ and three hard rules it states explicitly:
 
 ---
 
-## 3. Adding a tracker this doesn't ship with
+## 4. Adding a tracker this doesn't ship with
 
 Everything AgentFlow does to a tracker goes through one interface:
 [`TrackerAdapter`](src/trackers/types.ts). To add one that isn't built in:
@@ -186,7 +255,7 @@ through the interface. Full reference: [`docs/tracker-adapters.md`](docs/tracker
 
 ---
 
-## 4. How it works under the hood
+## 5. How it works under the hood
 
 | Path | What it is |
 |---|---|
@@ -194,9 +263,11 @@ through the interface. Full reference: [`docs/tracker-adapters.md`](docs/tracker
 | [`src/cli.ts`](src/cli.ts) | The `agentflow` CLI: `init`, `ticket …`, `proof …`. |
 | [`src/trackers/`](src/trackers/) | The tracker adapter interface + GitHub/Jira/Linear/Azure DevOps implementations. |
 | [`src/proof/`](src/proof/) | The Playwright-based proof runner ([`runner.ts`](src/proof/runner.ts)), evidence bundler ([`evidence.ts`](src/proof/evidence.ts)), and local verifier ([`verify.ts`](src/proof/verify.ts)). |
+| [`src/plan/`](src/plan/) | The idea-to-tickets pipeline: the Epic/Feature/Story schema ([`schema.ts`](src/plan/schema.ts)), the resumable checkpoint ([`state.ts`](src/plan/state.ts)), the seed engine ([`seed.ts`](src/plan/seed.ts)), and the resume/progress report ([`status.ts`](src/plan/status.ts)). |
 | [`src/init/scaffold.ts`](src/init/scaffold.ts) | The pure template-filler behind `agentflow init` — no project-scanning, just substitutes the flags you pass into the files in [`templates/`](templates/). |
 | [`templates/`](templates/) | What `agentflow init` writes into a target project. |
 | [`examples/acceptance.example.yaml`](examples/acceptance.example.yaml) | A starting point for writing your own acceptance specs. |
+| [`examples/plan.example.yaml`](examples/plan.example.yaml) | A starting point for writing your own Epic/Feature/Story plan. |
 
 **Important mechanical note:** `agentflow init` does not scan your project to guess the tracker,
 app URL, or boot command — those are only ever whatever you pass as flags (or whatever an agent
@@ -226,9 +297,30 @@ Getting-started walkthrough: [`docs/getting-started.md`](docs/getting-started.md
   touching your working tree, HEAD, or index) and linked, rather than attached the way
   Jira/Linear/Azure DevOps can do directly. If your repo's size limits make that unworkable,
   swap in your own storage (S3, a Gist, etc.) in [`src/trackers/github.ts`](src/trackers/github.ts)'s `attachFile`.
-- **`ticket create` is intentionally a stub** — creation conventions (templates, required
-  fields, hierarchy) vary too much per tracker/org to generalize safely. Use your tracker's
-  native create flow.
+- **The standalone `ticket create` command is intentionally a stub** — ad-hoc single-ticket
+  creation conventions vary too much per tracker/org to generalize safely; use your tracker's
+  native create flow for a one-off ticket. (`agentflow plan seed` is different — it has a real,
+  tested `createTicket` behind it, used for the structured Epic/Feature/Story pipeline.)
+- **Epic/Feature/Story hierarchy is a genuinely different fit per tracker**, not a uniform
+  abstraction pretending otherwise:
+  - **Azure DevOps**: a real native fit — actual Epic/Feature/User Story work-item types and a
+    real parent relation.
+  - **GitHub Issues**: no native hierarchy at all. A `type:epic`/`type:feature`/`type:story`
+    label plus a `Parent: #N` line in the body is a *soft* link, not a structural one — nothing
+    stops someone from editing that text away.
+  - **Jira Cloud**: no native third "feature" tier without Advanced Roadmaps. Features are
+    created as plain Stories; the `parent` field reliably links a Story to an Epic, but a
+    feature-as-parent-of-story link may not be honored on every Jira setup (classic/
+    company-managed projects especially). Labels get their `:` replaced with `-` since Jira
+    disallows colons.
+  - **Linear**: the best native fit after Azure DevOps — real sub-issues via `parentId`. Not
+    live-tested end-to-end in this project (no Linear workspace was available while building
+    it) — if issue creation with a `parentId` set fails on your workspace, check whether Linear
+    expects the issue's internal UUID rather than its human-readable identifier there, and
+    adjust [`src/trackers/linear.ts`](src/trackers/linear.ts) accordingly.
+
+  See [`docs/idea-to-production.md`](templates/docs/idea-to-production.md.tmpl) for the full
+  per-tracker picture.
 - **No auto-detection of your project's app URL / boot command / tracker** — see the note under
   "How it works under the hood" above. If you want this, it's a reasonable thing to add to
   [`src/init/scaffold.ts`](src/init/scaffold.ts) — contributions welcome.

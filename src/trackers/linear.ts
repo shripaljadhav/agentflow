@@ -1,5 +1,5 @@
 import { readFile, stat } from "node:fs/promises";
-import type { AttachmentUpload, Ticket, TicketRef, TrackerAdapter, TriageLabel } from "./types.js";
+import type { AttachmentUpload, CreateTicketInput, Ticket, TicketRef, TrackerAdapter, TriageLabel } from "./types.js";
 
 export interface LinearConfig {
   /** Linear team key or id, e.g. "ENG". Scopes label lookup and workflow states. */
@@ -45,6 +45,32 @@ export class LinearAdapter implements TrackerAdapter {
     }
   }
 
+  async createTicket(input: CreateTicketInput): Promise<TicketRef> {
+    // Linear's native sub-issue relation (parentId) is an exact fit for
+    // feature-under-epic and story-under-feature — no faking needed here.
+    const labelIds = await Promise.all((input.labels ?? []).map((l) => this.labelId(l)));
+    const data = await this.gql<{ issueCreate: { issue: { id: string; identifier: string; url: string } } }>(
+      `mutation($team: String!, $title: String!, $description: String!, $labelIds: [String!]!, $parentId: String) {
+        issueCreate(input: { teamId: $team, title: $title, description: $description, labelIds: $labelIds, parentId: $parentId }) {
+          issue { id identifier url }
+        }
+      }`,
+      { team: this.cfg.teamId, title: input.title, description: input.body, labelIds, parentId: input.parentId ?? null },
+    );
+    const issue = data.issueCreate.issue;
+    return { id: issue.identifier, url: issue.url }; // identifier (e.g. "ENG-123"), consistent with getTicket/listByLabel
+  }
+
+  async linkDependency(id: string, dependsOnId: string): Promise<void> {
+    // issueId is the one that blocks; relatedIssueId is the one blocked.
+    await this.gql(
+      `mutation($issueId: String!, $relatedId: String!) {
+        issueRelationCreate(input: { issueId: $issueId, relatedIssueId: $relatedId, type: blocks }) { success }
+      }`,
+      { issueId: dependsOnId, relatedId: id },
+    );
+  }
+
   async getTicket(id: string): Promise<Ticket> {
     const data = await this.gql<{ issue: any }>(
       `query($id: String!) {
@@ -84,7 +110,7 @@ export class LinearAdapter implements TrackerAdapter {
   }
 
   /** Looks up (or lazily creates) the workspace label id for a canonical triage label. */
-  private async labelId(label: TriageLabel): Promise<string> {
+  private async labelId(label: string): Promise<string> {
     const found = await this.gql<{ issueLabels: { nodes: { id: string }[] } }>(
       `query($team: ID!, $name: String!) {
         issueLabels(filter: { team: { id: { eq: $team } }, name: { eq: $name } }) { nodes { id } }

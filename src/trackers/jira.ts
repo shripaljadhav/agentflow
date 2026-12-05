@@ -1,5 +1,11 @@
 import { readFile } from "node:fs/promises";
-import type { AttachmentUpload, Ticket, TicketRef, TrackerAdapter, TriageLabel } from "./types.js";
+import type { AttachmentUpload, CreateTicketInput, Ticket, TicketRef, TrackerAdapter, TriageLabel } from "./types.js";
+
+const ISSUE_TYPE: Record<CreateTicketInput["kind"], string> = {
+  epic: "Epic",
+  feature: "Story", // Jira Cloud's default hierarchy has no native "feature" tier without Advanced Roadmaps.
+  story: "Story",
+};
 
 export interface JiraConfig {
   /** e.g. https://yourorg.atlassian.net */
@@ -57,6 +63,40 @@ export class JiraAdapter implements TrackerAdapter {
     } catch (err) {
       return { ok: false as const, reason: (err as Error).message };
     }
+  }
+
+  async createTicket(input: CreateTicketInput): Promise<TicketRef> {
+    // Jira's default (team-managed) hierarchy is Epic -> Story, with no native
+    // third "feature" tier — see ISSUE_TYPE's comment. The "parent" field only
+    // reliably links a Story to an Epic; a feature-as-parent-of-story link may
+    // not be honored on every Jira setup (classic/company-managed projects
+    // especially). See docs/idea-to-production.md.
+    const res = await this.api("/issue", {
+      method: "POST",
+      body: JSON.stringify({
+        fields: {
+          project: { key: this.cfg.projectKey },
+          summary: input.title,
+          description: plainTextToAdf(input.body),
+          issuetype: { name: ISSUE_TYPE[input.kind] },
+          labels: (input.labels ?? []).map((l) => l.replace(/:/g, "-")), // Jira labels disallow ":" — see docs/idea-to-production.md
+          ...(input.parentId ? { parent: { key: input.parentId } } : {}),
+        },
+      }),
+    });
+    const data = await res.json();
+    return { id: data.key, url: `${this.cfg.baseUrl}/browse/${data.key}` };
+  }
+
+  async linkDependency(id: string, dependsOnId: string): Promise<void> {
+    await this.api("/issueLink", {
+      method: "POST",
+      body: JSON.stringify({
+        type: { name: "Blocks" },
+        inwardIssue: { key: dependsOnId }, // the blocker
+        outwardIssue: { key: id }, // the blocked one
+      }),
+    });
   }
 
   async getTicket(id: string): Promise<Ticket> {

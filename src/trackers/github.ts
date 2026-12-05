@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import type { AttachmentUpload, Ticket, TicketRef, TrackerAdapter, TriageLabel } from "./types.js";
+import type { AttachmentUpload, CreateTicketInput, Ticket, TicketRef, TrackerAdapter, TriageLabel } from "./types.js";
 
 const exec = promisify(execFile);
 
@@ -49,6 +49,30 @@ export class GitHubAdapter implements TrackerAdapter {
     } catch (err) {
       return { ok: false as const, reason: `gh cannot reach ${this.repo}: ${(err as Error).message}` };
     }
+  }
+
+  async createTicket(input: CreateTicketInput): Promise<TicketRef> {
+    // GitHub Issues has no native epic/feature/story hierarchy. "kind" becomes
+    // a plain label and the parent relationship becomes a line in the body —
+    // a soft link, not a structural one. See docs/idea-to-production.md.
+    const labels = input.labels ?? []; // already includes "type:<kind>" — see flattenPlan in src/plan/schema.ts
+    for (const label of labels) {
+      await this.gh(["label", "create", label, "--force"]).catch(() => undefined);
+    }
+    const body = input.parentId ? `Parent: #${input.parentId}\n\n${input.body}` : input.body;
+    const url = await this.gh(["issue", "create", "--title", input.title, "--body", body, ...labels.flatMap((l) => ["--label", l])]);
+    const id = url.split("/").pop()!;
+    if (input.parentId) {
+      await this.addComment(input.parentId, `Child created: #${id} — ${input.title}`).catch(() => undefined);
+    }
+    return { id, url };
+  }
+
+  async linkDependency(id: string, dependsOnId: string): Promise<void> {
+    // No native dependency graph in GitHub Issues — recorded as a visible,
+    // readable comment on both sides rather than silently nowhere.
+    await this.addComment(id, `Depends on #${dependsOnId} — do not start until that's resolved.`);
+    await this.addComment(dependsOnId, `#${id} depends on this.`).catch(() => undefined);
   }
 
   async getTicket(id: string): Promise<Ticket> {
