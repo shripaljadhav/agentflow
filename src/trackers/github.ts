@@ -1,8 +1,25 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import type { AttachmentUpload, Ticket, TicketRef, TrackerAdapter, TriageLabel } from "./types.js";
 
 const exec = promisify(execFile);
+
+/** Runs a command, writes `input` to its stdin, and resolves with trimmed stdout. */
+function execWithStdin(cmd: string, args: string[], input: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args);
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (d) => (stdout += d));
+    child.stderr.on("data", (d) => (stderr += d));
+    child.on("close", (code) => {
+      if (code === 0) resolve(stdout.trim());
+      else reject(new Error(`${cmd} ${args.join(" ")} exited ${code}: ${stderr}`));
+    });
+    child.on("error", reject);
+    child.stdin.end(input);
+  });
+}
 
 /**
  * GitHub Issues adapter. Shells out to the `gh` CLI rather than calling the REST
@@ -82,19 +99,19 @@ export class GitHubAdapter implements TrackerAdapter {
   }
 
   async attachFile(id: string, upload: AttachmentUpload): Promise<{ url?: string }> {
-    // GitHub Issues has no attachment API over `gh`; the convention here is to
-    // upload evidence to a release/gist and link it, or (simplest, no extra infra)
-    // push it to an orphan "evidence" branch and link the raw blob. AgentFlow
-    // defaults to the latter so no extra hosting is required.
+    // GitHub Issues has no attachment API over `gh`. Build the evidence commit
+    // purely with git plumbing (hash-object / mktree / commit-tree) and push
+    // that commit straight to a new branch ref — HEAD, the index, and the
+    // working directory are never touched, so this is safe to run from inside
+    // whatever branch the caller currently has checked out.
+    const blobSha = (await exec("git", ["hash-object", "-w", upload.filePath])).stdout.trim();
+    const treeSha = await execWithStdin("git", ["mktree"], `100644 blob ${blobSha}\t${upload.fileName}\n`);
+    const commitSha = (
+      await exec("git", ["commit-tree", treeSha, "-m", `agentflow: evidence for #${id}`])
+    ).stdout.trim();
     const branch = `agentflow-evidence/${id}/${Date.now()}`;
-    await exec("git", ["checkout", "--orphan", branch]);
-    await exec("git", ["reset", "--hard"]);
-    await exec("git", ["checkout", "--", upload.filePath]).catch(() => undefined);
-    await exec("git", ["add", upload.filePath]);
-    await exec("git", ["commit", "-m", `agentflow: evidence for #${id}`]);
-    await exec("git", ["push", "origin", branch]);
+    await exec("git", ["push", "origin", `${commitSha}:refs/heads/${branch}`]);
     const url = `https://github.com/${this.repo}/blob/${branch}/${upload.fileName}`;
-    await exec("git", ["checkout", "-"]);
     return { url };
   }
 
