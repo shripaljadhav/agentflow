@@ -1,0 +1,97 @@
+name: AgentFlow — auto-pickup
+
+# Fires the moment a ticket is tagged "ready-for-agent" — nobody has to run
+# anything by hand. Claude Code implements the story using the AgentFlow
+# CLI, proves it in a real browser, attaches the evidence, and opens a pull
+# request. It never pushes to {{BASE_BRANCH}} directly and never merges its
+# own PR — see docs/runbooks/auto-trigger.md for why that gate stays manual.
+on:
+  issues:
+    types: [labeled]
+
+jobs:
+  agentflow-pickup:
+    if: github.event.label.name == 'ready-for-agent'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+          ref: {{BASE_BRANCH}}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install AgentFlow
+        run: npm install -g git+https://github.com/shripaljadhav/agentflow.git
+
+      - name: Install Playwright browsers
+        run: npx -y playwright install --with-deps chromium
+
+      - name: Run Claude Code against this issue
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          base_branch: {{BASE_BRANCH}}
+          prompt: |
+            You are implementing GitHub issue #${{ github.event.issue.number }}
+            ("${{ github.event.issue.title }}") in {{PROJECT_NAME}} using the
+            AgentFlow CLI, already installed globally as `agentflow`.
+
+            Read AGENTS.md and CONTEXT.md first and follow them exactly. Then:
+
+            1. Run `agentflow ticket claim ${{ github.event.issue.number }}`.
+            2. Implement the story on a new branch.
+            3. Boot the dev stack with: {{DEV_STACK_COMMAND}}
+               (it should become reachable at {{APP_URL}}).
+            4. Write or update the proof spec under
+               {{EVIDENCE_DIR}}/<story>/acceptance.yaml for this story's
+               acceptance criteria, then run:
+               agentflow proof run <spec> --headless true
+               If it fails, fix the real bug and re-run — never weaken the
+               spec just to make it pass.
+            5. Run `agentflow ticket attach-evidence ${{ github.event.issue.number }} <sessionId>`.
+            6. Commit, push your branch, and open a pull request against
+               {{BASE_BRANCH}} whose description includes
+               "Closes #${{ github.event.issue.number }}" and links the
+               evidence session.
+            7. Do NOT run `agentflow ticket resolve` and do NOT merge the
+               pull request yourself. The issue closes automatically when a
+               human merges the PR. Leave a comment on the issue summarising
+               what you did, with a link to the PR.
+
+            Never push directly to {{BASE_BRANCH}}. Never merge your own PR.
+          claude_args: |
+            --permission-mode acceptEdits
+            --allowedTools "Bash,Edit,Write"
+
+      - name: Notify by email
+        if: always()
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: ${{ secrets.SMTP_SERVER }}
+          server_port: ${{ secrets.SMTP_PORT }}
+          username: ${{ secrets.SMTP_USERNAME }}
+          password: ${{ secrets.SMTP_PASSWORD }}
+          to: ${{ secrets.NOTIFY_EMAIL }}
+          from: AgentFlow Bot <${{ secrets.SMTP_USERNAME }}>
+          subject: "AgentFlow — issue #${{ github.event.issue.number }} (${{ job.status }}) — {{PROJECT_NAME}}"
+          body: |
+            AgentFlow picked up issue #${{ github.event.issue.number }}:
+            "${{ github.event.issue.title }}" in {{PROJECT_NAME}}.
+
+            Job status: ${{ job.status }}
+
+            Issue: ${{ github.event.issue.html_url }}
+            Run log: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+            If the job succeeded, check the issue for the pull request link
+            and the attached evidence. Merging the PR is a manual step, by
+            design — AgentFlow never merges its own work.

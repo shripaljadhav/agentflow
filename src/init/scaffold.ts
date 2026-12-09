@@ -21,6 +21,8 @@ export interface InitOptions {
   trackerConfig: Record<string, string>;
   appUrl?: string;
   devStackCommand?: string;
+  withAutoTrigger?: boolean;
+  baseBranch?: string;
 }
 
 function render(template: string, vars: Record<string, string>): string {
@@ -52,6 +54,8 @@ export async function scaffoldProject(opts: InitOptions): Promise<{ created: str
     DEV_STACK_HINT: opts.devStackCommand
       ? `Boot it with: \`${opts.devStackCommand}\``
       : "Boot your dev stack however this project normally does, then note that command in docs/agents/proof.md for the next person.",
+    DEV_STACK_COMMAND: opts.devStackCommand ?? "npm run dev",
+    BASE_BRANCH: opts.baseBranch ?? "main",
   };
 
   const agentsMd = render(readFileSync(path.join(TEMPLATES_ROOT, "AGENTS.md.tmpl"), "utf-8"), vars);
@@ -91,6 +95,20 @@ export async function scaffoldProject(opts: InitOptions): Promise<{ created: str
   );
 
   await mkdir(path.join(opts.projectRoot, evidenceDir), { recursive: true });
+
+  if (opts.withAutoTrigger) {
+    if (opts.tracker !== "github") {
+      throw new Error(
+        `--with-auto-trigger only has a GitHub Actions implementation right now (tracker is "${opts.tracker}"). ` +
+          `Scaffold without it, or add a workflow for your CI system by hand.`,
+      );
+    }
+    const workflow = render(readFileSync(path.join(TEMPLATES_ROOT, "github", "agentflow-auto.yml.tmpl"), "utf-8"), vars);
+    await writeIfAbsent(path.join(opts.projectRoot, ".github", "workflows", "agentflow-auto.yml"), workflow, created, skipped);
+
+    const runbook = render(readFileSync(path.join(TEMPLATES_ROOT, "docs", "runbooks", "auto-trigger.md.tmpl"), "utf-8"), vars);
+    await writeIfAbsent(path.join(opts.projectRoot, "docs", "runbooks", "auto-trigger.md"), runbook, created, skipped);
+  }
 
   return { created, skipped };
 }

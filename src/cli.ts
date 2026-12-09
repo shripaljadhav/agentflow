@@ -46,6 +46,8 @@ program
   .option("--app-url <url>", "Base URL the running app will be reachable at")
   .option("--dev-stack-command <cmd>", "One command that boots the whole dev stack")
   .option("--tracker-config <json>", "Tracker-specific config as a JSON object string", "{}")
+  .option("--with-auto-trigger", "Also scaffold a GitHub Actions workflow that auto-picks-up issues labeled ready-for-agent (GitHub tracker only)", false)
+  .option("--base-branch <branch>", "Branch the auto-trigger workflow checks out and opens PRs against", "main")
   .action(async (opts) => {
     const trackerConfig = JSON.parse(opts.trackerConfig);
     const { created, skipped } = await scaffoldProject({
@@ -55,6 +57,8 @@ program
       trackerConfig,
       appUrl: opts.appUrl,
       devStackCommand: opts.devStackCommand,
+      withAutoTrigger: opts.withAutoTrigger,
+      baseBranch: opts.baseBranch,
     });
     console.log(`Created ${created.length} file(s):`);
     for (const f of created) console.log(`  + ${path.relative(process.cwd(), f)}`);

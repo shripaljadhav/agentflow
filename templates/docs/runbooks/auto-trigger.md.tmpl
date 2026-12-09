@@ -1,0 +1,66 @@
+# Auto-trigger: ready-for-agent → implemented PR → notification
+
+This repo has `.github/workflows/agentflow-auto.yml`. It runs the moment
+someone (or something) adds the `ready-for-agent` label to a GitHub issue —
+no one has to open a terminal and run `agentflow` by hand.
+
+## What happens, step by step
+
+1. GitHub fires an `issues: labeled` webhook the instant the label is added.
+2. The workflow checks the label is exactly `ready-for-agent` and, if so,
+   checks out {{BASE_BRANCH}}, installs AgentFlow and Playwright, and hands
+   the issue to Claude Code (`anthropics/claude-code-action`).
+3. Claude Code claims the ticket, implements the story, boots the dev stack
+   ({{DEV_STACK_COMMAND}}), writes/updates the proof spec, and runs
+   `agentflow proof run` against a real browser.
+4. If the proof passes, it attaches the evidence to the issue and opens a
+   pull request against {{BASE_BRANCH}} with `Closes #<issue>` in the body.
+5. An email fires either way, telling you the job finished and whether it
+   passed — with a link to the issue, the run log, and (on success) the PR.
+
+## What it deliberately does NOT do
+
+- It never pushes straight to {{BASE_BRANCH}}. Every change arrives as a PR.
+- It never merges its own PR, and it never runs `agentflow ticket resolve`.
+  The issue closes automatically when **a human** merges the PR — that
+  merge click is the one step this intentionally leaves manual.
+- If the proof run fails, the workflow does not silently retry or fudge the
+  spec to make it pass — a failing run is information, not an obstacle to
+  route around (same rule as the manual workflow).
+
+## One-time setup (secrets you add yourself)
+
+AgentFlow never sees or stores these — add them in **Settings → Secrets and
+variables → Actions** on this repo:
+
+| Secret              | What it's for                                   |
+|---------------------|--------------------------------------------------|
+| `ANTHROPIC_API_KEY` | Lets the workflow run Claude Code                |
+| `SMTP_SERVER`       | Your mail provider's SMTP host                   |
+| `SMTP_PORT`         | Usually `465` or `587`                           |
+| `SMTP_USERNAME`     | The mailbox the notification is sent from        |
+| `SMTP_PASSWORD`     | An app password (not your normal login password) |
+| `NOTIFY_EMAIL`      | The address that should receive the notification |
+
+```bash
+gh secret set ANTHROPIC_API_KEY --repo <owner>/<repo>
+gh secret set SMTP_SERVER --repo <owner>/<repo>
+gh secret set SMTP_PORT --repo <owner>/<repo>
+gh secret set SMTP_USERNAME --repo <owner>/<repo>
+gh secret set SMTP_PASSWORD --repo <owner>/<repo>
+gh secret set NOTIFY_EMAIL --repo <owner>/<repo>
+```
+
+Each `gh secret set` prompts for the value interactively — run these
+yourself rather than pasting real credentials anywhere else.
+
+Also install the [Claude GitHub App](https://github.com/apps/claude) on
+this repo (or run `/install-github-app` from Claude Code) so the action can
+push branches and open pull requests.
+
+## Testing it
+
+Add the `ready-for-agent` label to an existing, unblocked issue and watch
+**Actions** on the repo. The first run is worth watching end-to-end before
+you trust it unattended — confirm the PR it opens actually passes the
+proof, not just that the job went green.

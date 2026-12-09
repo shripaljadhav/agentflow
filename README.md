@@ -157,6 +157,26 @@ attach whatever evidence you do have — test output, a CI run link, logs — vi
 `tracker.addComment`/`attachFile` directly, say plainly in the comment why `agentflow proof`
 didn't apply, and only then resolve. Never resolve with zero evidence of any kind.
 
+### Step 5 — Optional: skip running the loop by hand entirely (GitHub only)
+
+Everything above still needs someone to type `agentflow ticket claim` and kick the loop off.
+Add `--with-auto-trigger` to `init` (or re-run it) and that stops being true for GitHub repos:
+tagging an issue `ready-for-agent` fires a GitHub Actions workflow that claims it, implements
+it, proves it in a real browser, attaches the evidence, opens a PR with `Closes #<id>` in the
+body, and emails you either way.
+
+```bash
+agentflow init --tracker github --with-auto-trigger --base-branch main \
+  --tracker-config '{"repo":"your-org/your-repo"}' \
+  --app-url http://localhost:3000 --dev-stack-command "npm run dev"
+```
+
+This writes `.github/workflows/agentflow-auto.yml` plus
+[`docs/runbooks/auto-trigger.md`](templates/docs/runbooks/auto-trigger.md.tmpl) explaining the
+six GitHub secrets you add yourself (an Anthropic API key + SMTP creds for the email) and
+exactly what it will and won't do. The one thing it deliberately never does on its own: merge
+its own pull request. That click stays yours — the issue closes automatically once you do.
+
 ---
 
 ## 2. From a plain-language idea to real tickets
