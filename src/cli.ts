@@ -10,7 +10,11 @@ import { assertValidSpec } from "./proof/schema.js";
 import { runAcceptance, type SessionResult } from "./proof/runner.js";
 import { verifySession } from "./proof/verify.js";
 import { exportEvidence, exportEvidenceWithoutTrace, fileSizeMB } from "./proof/evidence.js";
-import { assertValidPlan } from "./plan/schema.js";
+import { existsSync, readFileSync } from "node:fs";
+import { createInterface } from "node:readline/promises";
+import { assertValidPlan, type PlanSpec } from "./plan/schema.js";
+import { generateFromIdea, toSlug, DEFAULT_IDEA_MODEL, type IdeaResult } from "./idea/generate.js";
+import { writeIdeaOutputs, assertNothingToOverwrite } from "./idea/write.js";
 import { seedPlan, describeSeedResult } from "./plan/seed.js";
 import { planStatus, renderPlanStatus } from "./plan/status.js";
 import { statePathFor } from "./plan/state.js";
@@ -253,6 +257,134 @@ plan
     const report = await planStatus(spec, tracker, statePathFor(planFile));
     console.log(renderPlanStatus(report));
   });
+
+// ---------------------------------------------------------------- idea ----
+
+program
+  .command("idea [text...]")
+  .description("Turn a plain-language product idea into a brief, architecture, ADRs, a plan, and (after you confirm) real tickets")
+  .option("--file <path>", "Read the idea from a file instead of the command line")
+  .option("--name <slug>", "File name for the plan (docs/plan/<slug>.yaml); defaults to one Claude picks")
+  .option("--model <id>", "Claude model to plan with", DEFAULT_IDEA_MODEL)
+  .option("-y, --yes", "Create the tickets without asking first", false)
+  .option("--no-seed", "Only write the docs and plan; don't create tickets")
+  .option("--force", "Replace an existing brief, architecture, or plan file", false)
+  .action(async (textParts: string[], opts) => {
+    const idea = opts.file ? await readFile(opts.file, "utf-8") : textParts.join(" ");
+    if (!idea.trim()) {
+      console.error('Describe the idea, e.g. agentflow idea "an app where dog walkers share their routes", or pass --file idea.md.');
+      process.exit(1);
+    }
+    const root = process.cwd();
+
+    // Fail before spending an API call on anything we already know will block.
+    if (!opts.force) assertNothingToOverwrite(root, opts.name ? toSlug(opts.name) : undefined);
+    let config: AgentFlowConfig | undefined;
+    try {
+      config = loadConfig(root);
+    } catch {
+      config = undefined; // fine: we can still write the docs and plan, just not seed them
+    }
+
+    console.log(`Planning with ${opts.model}. This usually takes a few minutes…`);
+    const started = Date.now();
+    const ticker = setInterval(() => console.log(`  still planning (${Math.round((Date.now() - started) / 1000)}s)…`), 30_000);
+    let result;
+    try {
+      result = await generateFromIdea(idea, {
+        model: opts.model,
+        projectContext: readProjectContext(root),
+        onProgress: (m) => console.log(`  ${m}`),
+      });
+    } finally {
+      clearInterval(ticker);
+    }
+    if (opts.name) result.slug = toSlug(opts.name);
+
+    const { planPath, written } = await writeIdeaOutputs(result, idea, root, { force: opts.force });
+    const relPlan = path.relative(root, planPath);
+    console.log(`\nWrote ${written.length} file(s):`);
+    for (const f of written) console.log(`  + ${path.relative(root, f)}`);
+    console.log("\n" + summarizeIdea(result));
+
+    const seedCmd = `agentflow plan seed ${relPlan}`;
+    if (!opts.seed) {
+      console.log(`\nNot creating tickets (--no-seed). When you're ready: ${seedCmd}`);
+      return;
+    }
+    if (!config) {
+      console.log(`\nNo agentflow.config.json here, so no tracker to create tickets on yet.`);
+      console.log(`Run "agentflow init --tracker <tracker> ..." and then: ${seedCmd}`);
+      return;
+    }
+    const count = countNodes(result.plan);
+    if (!opts.yes) {
+      if (!process.stdin.isTTY) {
+        console.log(`\nNot creating tickets without confirmation (no terminal to ask in). Re-run with --yes, or run: ${seedCmd}`);
+        return;
+      }
+      const ok = await confirm(`\nCreate these ${count} tickets on ${config.tracker}? [y/N] `);
+      if (!ok) {
+        console.log(`No tickets created. Edit ${relPlan} if you like, then run: ${seedCmd}`);
+        return;
+      }
+    }
+    const tracker = await requireTracker(config);
+    const seeded = await seedPlan(result.plan, tracker, statePathFor(planPath));
+    console.log(describeSeedResult(seeded));
+    console.log(`\nIf that was interrupted, re-run "${seedCmd}": tickets already created are skipped.`);
+  });
+
+function readProjectContext(root: string): string | undefined {
+  const parts: string[] = [];
+  for (const name of ["package.json", "README.md"]) {
+    const p = path.join(root, name);
+    if (existsSync(p)) parts.push(`--- ${name} ---\n${readFileSync(p, "utf-8").slice(0, 4000)}`);
+  }
+  return parts.length ? parts.join("\n\n") : undefined;
+}
+
+function countNodes(spec: PlanSpec): number {
+  return spec.epics.reduce((n, e) => n + 1 + e.features.reduce((m, f) => m + 1 + f.stories.length, 0), 0);
+}
+
+function summarizeIdea(r: IdeaResult): string {
+  const lines = [`${r.productName}: ${r.plan.summary ?? ""}`.trim(), ""];
+  let stories = 0;
+  let needsHuman = 0;
+  for (const e of r.plan.epics) {
+    lines.push(`[epic] ${e.id} ${e.title}`);
+    for (const f of e.features) {
+      lines.push(`  [feature] ${f.id} ${f.title}`);
+      for (const s of f.stories) {
+        stories++;
+        if (s.readyForAgent === false) needsHuman++;
+        const tags = [s.readyForAgent === false ? "needs a human decision" : "", s.dependsOn?.length ? `after ${s.dependsOn.join(", ")}` : ""].filter(Boolean);
+        lines.push(`    [story] ${s.id} ${s.title}${tags.length ? `  (${tags.join("; ")})` : ""}`);
+      }
+    }
+  }
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  lines.push("", `${plural(r.plan.epics.length, "epic")}, ${plural(stories, "story").replace(/storys$/, "stories")} (${stories - needsHuman} ready-for-agent, ${needsHuman} need a human decision first).`);
+  if (r.assumptions.length) {
+    lines.push("", "Assumptions Claude made (review these):", ...r.assumptions.map((a) => `  - ${a}`));
+  }
+  if (r.openQuestions.length) {
+    lines.push("", "Open questions for you:", ...r.openQuestions.map((q) => `  - ${q}`));
+  }
+  return lines.join("\n");
+}
+
+async function confirm(question: string): Promise<boolean> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return /^y(es)?$/i.test((await rl.question(question)).trim());
+  } catch {
+    return false; // Ctrl+D / Ctrl+C at the prompt means "no"
+  } finally {
+    rl.close();
+  }
+}
 
 program.parseAsync(process.argv).catch((err: Error) => {
   // Last-resort safety net: any error that isn't already handled with a clean

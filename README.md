@@ -181,29 +181,56 @@ its own pull request. That click stays yours — the issue closes automatically 
 
 ## 2. From a plain-language idea to real tickets
 
-For a product that doesn't exist as code yet — "build me an app that..." — AgentFlow adds one
-more layer in front of everything above: turn the idea into a structured, resumable plan, then
-seed that plan as real tickets.
+For a product that doesn't exist as code yet — "build me an app that..." — you describe the
+idea and AgentFlow writes everything else: the product brief, the architecture, ADRs, and an
+Epic → Feature → Story plan. Then it creates the tickets.
 
-**Be clear-eyed about what this is and isn't.** Writing the product brief, the architecture,
-and each story's acceptance criteria still takes real thinking — by a human, or by an agent
-doing the planning conversation properly — every single time. Nothing here generates a correct
-plan from one sentence. What AgentFlow actually adds is **durable, resumable structure**: once
-the breakdown is written, creating the tickets for it, and tracking progress on it, both
-survive a crashed process, a closed laptop, or an expired auth token without ever duplicating
-work or losing your place.
+### Step 1 — Describe the idea
 
-### Step 1 — Write the breakdown
+```bash
+agentflow init --tracker github --tracker-config '{"repo":"your-org/your-repo"}'   # once
+agentflow idea "an app where dog walkers share their favourite routes and rate them"
+```
 
-After `agentflow init`, fill in the two docs it scaffolded: `docs/product-brief.md` (what, who,
-why, explicit non-goals) and `docs/architecture.md` (the moving parts, with real decisions
-recorded as ADRs in `docs/adr/`). Then write a plan file — copy
-[`examples/plan.example.yaml`](examples/plan.example.yaml) — breaking the product into
-Epics → Features → Stories, each story with real `Given/when/then` acceptance criteria and
-`dependsOn` for real ordering constraints. Start small: enough epics to get the product's
-spine working end to end, not a complete specification of everything up front.
+For a longer description, put it in a file and run `agentflow idea --file idea.md`.
+
+This sends the idea to Claude (Claude Opus 5.5 by default; change it with `--model`) and
+writes:
+
+```
+docs/product-brief.md       ← what, who, why, out of scope, assumptions, open questions
+docs/architecture.md        ← system shape, stack, data model, links to the ADRs
+docs/adr/0001-*.md …        ← 2–5 key decisions
+docs/plan/<name>.yaml       ← Epics → Features → Stories, Given/when/then criteria, dependsOn
+```
+
+It needs Anthropic credentials. Run `ant auth login`, or set `ANTHROPIC_API_KEY`. Each run is
+one API call, usually a few minutes long. A plan that breaks the rules (a duplicate id, a
+missing acceptance criterion, a `dependsOn` loop) goes back to Claude to fix before anything is
+written. The command refuses to overwrite a brief or architecture you wrote yourself unless you
+pass `--force`.
+
+Next it prints the plan with every **assumption Claude made** and every **open question** it
+couldn't decide for you. Stories that need one of those decisions are left without
+`ready-for-agent`. Then it asks:
+
+```
+Create these 23 tickets on github? [y/N]
+```
+
+**Read the assumptions before you say yes.** A one-sentence idea leaves a lot open, and Claude
+fills each gap with a conventional guess (who the users are, which stack, what's out of
+scope). Answer `n`, edit the plan or the docs, then run `agentflow plan seed` yourself. Pass
+`--yes` to skip the question (in CI, for example), or `--no-seed` to only write the files.
+
+Prefer to write the breakdown by hand? Skip `agentflow idea` and fill in the brief and
+architecture yourself, then copy [`examples/plan.example.yaml`](examples/plan.example.yaml) to
+`docs/plan/<name>.yaml`.
 
 ### Step 2 — Seed it, resumably
+
+`agentflow idea` runs this step for you when you answer `y`. Run it yourself after editing a
+plan, or to finish a seed that was interrupted:
 
 ```bash
 agentflow plan seed docs/plan/<name>.yaml
@@ -280,9 +307,10 @@ through the interface. Full reference: [`docs/tracker-adapters.md`](docs/tracker
 | Path | What it is |
 |---|---|
 | [`skills/agentflow/SKILL.md`](skills/agentflow/SKILL.md) | The Claude Code skill — the playbook an AI agent follows. |
-| [`src/cli.ts`](src/cli.ts) | The `agentflow` CLI: `init`, `ticket …`, `proof …`. |
+| [`src/cli.ts`](src/cli.ts) | The `agentflow` CLI: `init`, `idea`, `plan …`, `ticket …`, `proof …`. |
 | [`src/trackers/`](src/trackers/) | The tracker adapter interface + GitHub/Jira/Linear/Azure DevOps implementations. |
 | [`src/proof/`](src/proof/) | The Playwright-based proof runner ([`runner.ts`](src/proof/runner.ts)), evidence bundler ([`evidence.ts`](src/proof/evidence.ts)), and local verifier ([`verify.ts`](src/proof/verify.ts)). |
+| [`src/idea/`](src/idea/) | `agentflow idea`: one structured-output Claude call that writes the brief, architecture, ADRs and plan ([`generate.ts`](src/idea/generate.ts)), and the file writer that never overwrites a hand-written brief ([`write.ts`](src/idea/write.ts)). |
 | [`src/plan/`](src/plan/) | The idea-to-tickets pipeline: the Epic/Feature/Story schema ([`schema.ts`](src/plan/schema.ts)), the resumable checkpoint ([`state.ts`](src/plan/state.ts)), the seed engine ([`seed.ts`](src/plan/seed.ts)), and the resume/progress report ([`status.ts`](src/plan/status.ts)). |
 | [`src/init/scaffold.ts`](src/init/scaffold.ts) | The pure template-filler behind `agentflow init` — no project-scanning, just substitutes the flags you pass into the files in [`templates/`](templates/). |
 | [`templates/`](templates/) | What `agentflow init` writes into a target project. |
