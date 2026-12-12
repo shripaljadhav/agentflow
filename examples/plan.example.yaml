@@ -9,6 +9,8 @@
 # that's what dependsOn references and the resume checkpoint key off.
 
 product: "Example Product"
+# Where the product has to work: web-desktop, web-mobile, web-tablet, web-large.
+platforms: ["web-desktop", "web-mobile"]
 summary: >
   A one-paragraph description of what's being built and for whom.
   `agentflow idea "<your idea>"` writes a whole plan like this for you.

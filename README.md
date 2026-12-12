@@ -68,8 +68,14 @@ agentflow init \
   --project-name "Your Project" \
   --app-url http://localhost:3000 \
   --dev-stack-command "docker compose up" \
-  --tracker-config '{"repo":"your-org/your-repo"}'
+  --tracker-config '{"repo":"your-org/your-repo"}' \
+  --platforms web-desktop,web-mobile
 ```
+
+`--platforms` lists where your product has to work: `web-desktop`, `web-mobile`,
+`web-tablet`, `web-large`. Every ticket then has to be proven on each of them before it can be
+resolved (see [Proving on every platform](#proving-on-every-platform)). Leave it out and one
+desktop proof is enough.
 
 `--tracker` is one of `github`, `jira`, `linear`, `azure-devops`. The right shape for
 `--tracker-config` depends on which one:
@@ -149,6 +155,31 @@ agentflow ticket resolve <ticket-id> --session <sessionId>
 That last command **physically refuses to run** unless the session you point it at passed and
 verified — this isn't a convention you have to remember, it's enforced in the code
 ([`src/cli.ts`](src/cli.ts)'s `ticket resolve` command).
+
+### Proving on every platform
+
+One acceptance spec runs once per target, each with its own browser, video and trace. By
+default that's one target per platform in `agentflow.config.json`; to pick the devices
+yourself, list them in the spec:
+
+```yaml
+targets:                       # optional: leave out to use agentflow.config.json "platforms"
+  - { device: "Pixel 7" }                       # web-mobile
+  - { device: "iPad Pro 11" }                   # web-tablet
+  - { viewport: [1440, 900] }                   # web-desktop
+  - { viewport: [2560, 1440] }                  # web-large
+  # - { device: "iPhone 15", browser: webkit }  # Safari engine: npx playwright install webkit
+```
+
+A step that only applies to some screens (opening a mobile menu, say) takes
+`only: [web-mobile]`. Every target runs even if one fails, so one run shows every broken
+platform. `ticket resolve` refuses until every platform the ticket affects has a verified
+pass: the ticket's own `Prove on:` line (written by `plan seed` for platform-specific
+stories), or else every platform in the config. Full reference:
+[`docs/proof-cli.md`](docs/proof-cli.md#platforms-and-devices).
+
+Native iOS/Android apps and TV apps can't be proven yet. This covers web products on every
+screen size, not native apps.
 
 ### A ticket with no browser surface?
 
@@ -325,11 +356,29 @@ same generic rulebook for every project; only your domain-specific `CONTEXT.md` 
 are meant to fill in over time, on purpose, rather than being guessed upfront.
 
 Full command reference for the proof runner: [`docs/proof-cli.md`](docs/proof-cli.md).
+
+### Running the tests
+
+```bash
+npm test          # unit + integration tests (node:test), ~6s
+npm run typecheck # source and tests
+```
+
+The browser tests in [`test/runner.test.ts`](test/runner.test.ts) drive a real Chromium and are
+skipped when it isn't installed (`npx playwright install chromium`). Nothing in the suite calls
+a real tracker or the real Anthropic API: [`test/helpers.ts`](test/helpers.ts) provides an
+in-memory tracker and a local stand-in for the Messages API.
 Getting-started walkthrough: [`docs/getting-started.md`](docs/getting-started.md).
 
 ---
 
 ## Honest limitations (read this before trusting it in place of a commercial equivalent)
+
+- **Phone and tablet proofs are emulated, not real devices.** Playwright reproduces a device's
+  screen size, touch input, user agent and pixel density inside a desktop browser engine. That
+  catches layout and interaction bugs, but not real-device quirks (an actual iOS Safari
+  keyboard, OS-level gestures, device performance). Use `browser: webkit` for the closest match
+  to Safari. Native iOS/Android/TV apps aren't covered at all yet.
 
 - **`proof verify` is a local integrity check, not a tamper-proof third-party attestation.** It
   confirms the video/trace exist, are non-empty, and match the recorded verdict — it does not

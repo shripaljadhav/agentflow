@@ -1,5 +1,6 @@
 import { readFileSync, existsSync } from "node:fs";
 import path from "node:path";
+import { assertPlatforms, type Platform } from "./proof/platforms.js";
 
 /**
  * Per-project configuration, read from `agentflow.config.json` at the target
@@ -17,6 +18,12 @@ export interface AgentFlowConfig {
   appUrl?: string;
   /** Where proof acceptance YAML specs live, relative to the project root. */
   evidenceDir?: string;
+  /**
+   * Platforms the product supports, e.g. ["web-desktop", "web-mobile"]. A ticket
+   * can only be resolved with a verified proof on each one it affects. Leave out
+   * to keep the old behaviour: one desktop proof is enough.
+   */
+  platforms?: Platform[];
 }
 
 const DEFAULT_CONFIG_FILENAME = "agentflow.config.json";
@@ -33,6 +40,7 @@ export function loadConfig(projectRoot = process.cwd()): AgentFlowConfig {
   if (!parsed.tracker) {
     throw new Error(`${DEFAULT_CONFIG_FILENAME} is missing the required "tracker" field.`);
   }
+  if (parsed.platforms !== undefined) assertPlatforms(parsed.platforms, `${DEFAULT_CONFIG_FILENAME} "platforms"`);
   return {
     evidenceDir: "docs/evidence",
     ...parsed,

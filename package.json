@@ -12,8 +12,21 @@
   "bin": {
     "agentflow": "./bin/agentflow"
   },
+  "files": [
+    "bin",
+    "dist",
+    "templates",
+    "skills",
+    ".claude-plugin",
+    "examples",
+    "docs"
+  ],
   "scripts": {
-    "agentflow": "tsx src/cli.ts"
+    "agentflow": "tsx src/cli.ts",
+    "build": "tsc -p .",
+    "prepare": "npm run build",
+    "test": "node --import tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p test"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",

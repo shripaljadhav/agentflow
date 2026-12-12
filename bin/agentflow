@@ -4,19 +4,24 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-// Thin launcher so `agentflow` works whether the package was built (dist/cli.js)
-// or is being run straight from a cloned checkout (src/cli.ts, via tsx).
+// Thin launcher. In a cloned checkout (tsx installed, src/ present) it runs the
+// TypeScript source directly, so edits take effect without a rebuild. In an
+// installed copy (npm install -g, CI) dev dependencies like tsx aren't there,
+// so it runs the compiled dist/cli.js that `npm run build` (prepare) produced.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const distEntry = path.join(root, "dist", "cli.js");
 const srcEntry = path.join(root, "src", "cli.ts");
+const tsxEntry = path.join(root, "node_modules", "tsx", "dist", "cli.mjs");
 const args = process.argv.slice(2);
 
-const result = existsSync(distEntry)
-  ? spawnSync(process.execPath, [distEntry, ...args], { stdio: "inherit" })
-  : spawnSync(
-      process.execPath,
-      [path.join(root, "node_modules", "tsx", "dist", "cli.mjs"), srcEntry, ...args],
-      { stdio: "inherit", cwd: process.cwd() },
-    );
+let result;
+if (existsSync(tsxEntry) && existsSync(srcEntry)) {
+  result = spawnSync(process.execPath, [tsxEntry, srcEntry, ...args], { stdio: "inherit", cwd: process.cwd() });
+} else if (existsSync(distEntry)) {
+  result = spawnSync(process.execPath, [distEntry, ...args], { stdio: "inherit" });
+} else {
+  console.error("agentflow: no compiled build found. Run `npm run build` in the AgentFlow folder (or `npm install`, which builds it).");
+  process.exit(1);
+}
 
 process.exit(result.status ?? 1);

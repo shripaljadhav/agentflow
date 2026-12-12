@@ -38,7 +38,9 @@ or contradiction gets raised as a comment on the ticket, not settled unilaterall
 ## Definition of done
 
 A ticket is **not** done until an `agentflow proof` run has exercised its acceptance criteria
-and the resulting video evidence is attached to the ticket. This applies whether a human or an
+on every platform it affects (phone, tablet, desktop, large screen: see `platforms` in
+`agentflow.config.json` and the ticket's `Prove on:` line) and the resulting video evidence is
+attached to the ticket. This applies whether a human or an
 agent implemented it. Passing unit tests and code review are necessary but not sufficient — the
 gate is evidence that the behaviour works in a real browser.
 
@@ -72,10 +74,11 @@ covered. It refuses to attach a session that failed or didn't verify.
 ### 4. Then, and only then, resolve
 
 ```bash
-agentflow ticket resolve <ticket-id>
+agentflow ticket resolve <ticket-id> --session <session-id>
 ```
 
-This only succeeds if a verified, passing proof session is attached. If the run failed, the
+This only succeeds with a verified, passing proof session covering every platform the ticket
+affects. If the run failed, the
 ticket stays open — a failing run is information, not an obstacle to route around.
 
 ### When a ticket has no browser surface

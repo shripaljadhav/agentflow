@@ -3,11 +3,12 @@ import { Command } from "commander";
 import path from "node:path";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { scaffoldProject } from "./init/scaffold.js";
-import { loadConfig, sessionsDir, type AgentFlowConfig } from "./config.js";
+import { loadConfig, sessionsDir, configPath, type AgentFlowConfig } from "./config.js";
 import { buildTracker } from "./trackers/registry.js";
 import type { TrackerAdapter } from "./trackers/types.js";
 import { assertValidSpec } from "./proof/schema.js";
-import { runAcceptance, type SessionResult } from "./proof/runner.js";
+import { runAcceptance, sessionTargets, type SessionResult } from "./proof/runner.js";
+import { WEB_PLATFORMS, assertPlatforms, requiredPlatforms, type Platform } from "./proof/platforms.js";
 import { verifySession } from "./proof/verify.js";
 import { exportEvidence, exportEvidenceWithoutTrace, fileSizeMB } from "./proof/evidence.js";
 import { existsSync, readFileSync } from "node:fs";
@@ -40,6 +41,16 @@ async function requireTracker(config: AgentFlowConfig): Promise<TrackerAdapter> 
   return tracker;
 }
 
+async function readSession(sessionId: string): Promise<SessionResult> {
+  const file = path.join(sessionsDir(), sessionId, "verdict.json");
+  if (!existsSync(file)) throw new Error(`No proof session "${sessionId}" (looked for ${path.relative(process.cwd(), file)}).`);
+  return JSON.parse(await readFile(file, "utf-8")) as SessionResult;
+}
+
+function splitList(s: string): string[] {
+  return s.split(/[,\s]+/).map((x) => x.trim()).filter(Boolean);
+}
+
 // ---------------------------------------------------------------- init ----
 
 program
@@ -52,8 +63,10 @@ program
   .option("--tracker-config <json>", "Tracker-specific config as a JSON object string", "{}")
   .option("--with-auto-trigger", "Also scaffold a GitHub Actions workflow that auto-picks-up issues labeled ready-for-agent (GitHub tracker only)", false)
   .option("--base-branch <branch>", "Branch the auto-trigger workflow checks out and opens PRs against", "main")
+  .option("--platforms <list>", `Comma-separated platforms the product supports: ${WEB_PLATFORMS.join(", ")}`)
   .action(async (opts) => {
     const trackerConfig = JSON.parse(opts.trackerConfig);
+    const platforms = opts.platforms ? assertPlatforms(splitList(opts.platforms), "--platforms") : undefined;
     const { created, skipped } = await scaffoldProject({
       projectName: opts.projectName,
       projectRoot: process.cwd(),
@@ -63,6 +76,7 @@ program
       devStackCommand: opts.devStackCommand,
       withAutoTrigger: opts.withAutoTrigger,
       baseBranch: opts.baseBranch,
+      platforms,
     });
     console.log(`Created ${created.length} file(s):`);
     for (const f of created) console.log(`  + ${path.relative(process.cwd(), f)}`);
@@ -122,13 +136,22 @@ ticket
     const config = loadConfig();
     const tracker = await requireTracker(config);
     const sessionDir = path.join(sessionsDir(), sessionId);
-    const session = JSON.parse(await readFile(path.join(sessionDir, "verdict.json"), "utf-8")) as SessionResult;
+    const session = await readSession(sessionId);
 
     const verdict = await verifySession(session);
     if (!verdict.verified) {
       console.error(`Refusing to attach: session ${sessionId} did not verify.\n - ${verdict.reasons.join("\n - ")}`);
       process.exitCode = 1;
       return;
+    }
+
+    const required = requiredPlatforms((await tracker.getTicket(id)).description ?? "", config.platforms);
+    const notCovered = required.platforms.filter((p) => !verdict.provenPlatforms.includes(p));
+    if (notCovered.length) {
+      console.warn(
+        `Note: this session doesn't prove ${notCovered.join(", ")}, which ${id} needs (${required.source}). ` +
+          `Attaching it anyway; "ticket resolve" will need another session covering those.`,
+      );
     }
 
     const zipPath = path.join(sessionDir, "evidence.zip");
@@ -142,12 +165,19 @@ ticket
 
     const { url } = await tracker.attachFile(id, { filePath: finalZip, fileName: path.basename(finalZip) });
     const coversLine = session.covers.length ? session.covers.map((c) => `- ${c}`).join("\n") : "(not specified)";
+    const targetLines = sessionTargets(session).map(
+      (t) => `- ${t.passed ? "PASS" : "FAIL"} ${t.platform}: ${t.name} (${t.viewport.width}x${t.viewport.height}, ${t.browser}), ${t.steps.filter((x) => !x.skipped).length} steps`,
+    );
     await tracker.addComment(
       id,
       [
         `**agentflow proof: ${session.passed ? "PASS" : "FAIL"}**`,
         `Session: \`${session.sessionId}\``,
-        `Steps: ${session.steps.length}, all passed: ${session.passed}`,
+        `Platforms proven: ${verdict.provenPlatforms.join(", ") || "none"}`,
+        ...(notCovered.length ? [`Platforms still needing proof: ${notCovered.join(", ")}`] : []),
+        ``,
+        ...targetLines,
+        ``,
         url ? `Evidence: ${url}` : `Evidence attached.`,
         ``,
         `Acceptance criteria covered:`,
@@ -159,24 +189,42 @@ ticket
 
 ticket
   .command("resolve <id>")
-  .description("Mark a ticket done — only allowed with a verified passing proof already attached")
-  .requiredOption("--session <sessionId>", "The verified, passing proof session to resolve against")
+  .description("Mark a ticket done — only allowed with verified passing proof on every platform it affects")
+  .requiredOption("--session <sessionIds...>", "Verified, passing proof session(s) to resolve against; give several if each platform was proven in its own run")
   .action(async (id, opts) => {
     const config = loadConfig();
     const tracker = await requireTracker(config);
-    const sessionDir = path.join(sessionsDir(), opts.session);
-    const session = JSON.parse(await readFile(path.join(sessionDir, "verdict.json"), "utf-8")) as SessionResult;
-    const verdict = await verifySession(session);
-    if (!session.passed || !verdict.verified) {
+
+    const proven = new Set<Platform>();
+    for (const sessionId of opts.session as string[]) {
+      const session = await readSession(sessionId);
+      const verdict = await verifySession(session);
+      if (!session.passed || !verdict.verified) {
+        console.error(
+          `Refusing to resolve ${id}: session ${sessionId} is not a verified pass.\n` +
+            (verdict.reasons.length ? ` - ${verdict.reasons.join("\n - ")}` : ""),
+        );
+        process.exitCode = 1;
+        return;
+      }
+      for (const p of verdict.provenPlatforms) proven.add(p);
+    }
+
+    const { platforms: required, source } = requiredPlatforms((await tracker.getTicket(id)).description ?? "", config.platforms);
+    const missing = required.filter((p) => !proven.has(p));
+    if (missing.length) {
       console.error(
-        `Refusing to resolve ${id}: session ${opts.session} is not a verified pass.\n` +
-          (verdict.reasons.length ? ` - ${verdict.reasons.join("\n - ")}` : ""),
+        `Refusing to resolve ${id}: no verified proof yet on ${missing.join(", ")}.\n` +
+          ` Required: ${required.join(", ")} (${source}).\n` +
+          ` Proven:   ${[...proven].join(", ") || "none"}.\n` +
+          ` Add targets for the missing platforms to the acceptance spec and run "agentflow proof run" again.`,
       );
       process.exitCode = 1;
       return;
     }
+
     await tracker.markResolved(id);
-    console.log(`Resolved ${id} on the strength of verified session ${opts.session}.`);
+    console.log(`Resolved ${id} on the strength of verified session(s) ${(opts.session as string[]).join(", ")}` + (required.length ? ` (proven on ${required.join(", ")}).` : "."));
   });
 
 ticket
@@ -203,7 +251,12 @@ proof
     const spec = assertValidSpec(raw);
     const outDir = sessionsDir();
     await mkdir(outDir, { recursive: true });
-    const session = await runAcceptance(spec, { outDir, headless: opts.headless !== "false" });
+    const session = await runAcceptance(spec, {
+      outDir,
+      headless: opts.headless !== "false",
+      platforms: config.platforms,
+      onTarget: (t) => console.error(`${t.passed ? "PASS" : "FAIL"} ${t.name}${t.passed ? "" : `: ${t.error ?? t.steps.find((x) => !x.ok)?.error ?? "failed"}`}`),
+    });
     console.log(JSON.stringify(session, null, 2));
     process.exitCode = session.passed ? 0 : 1;
   });
@@ -214,7 +267,7 @@ proof
   .action(async (sessionId) => {
     const config = loadConfig();
     const sessionDir = path.join(sessionsDir(), sessionId);
-    const session = JSON.parse(await readFile(path.join(sessionDir, "verdict.json"), "utf-8")) as SessionResult;
+    const session = await readSession(sessionId);
     const result = await verifySession(session);
     console.log(JSON.stringify(result, null, 2));
     process.exitCode = result.verified ? 0 : 1;
@@ -227,7 +280,7 @@ proof
   .action(async (sessionId, opts) => {
     const config = loadConfig();
     const sessionDir = path.join(sessionsDir(), sessionId);
-    const session = JSON.parse(await readFile(path.join(sessionDir, "verdict.json"), "utf-8")) as SessionResult;
+    const session = await readSession(sessionId);
     await exportEvidence(session, opts.out);
     console.log(`Exported to ${opts.out}`);
   });
@@ -293,15 +346,27 @@ program
     try {
       result = await generateFromIdea(idea, {
         model: opts.model,
-        projectContext: readProjectContext(root),
+        projectContext: [
+          readProjectContext(root),
+          config?.platforms?.length ? `Platforms this project already supports (use exactly these): ${config.platforms.join(", ")}` : "",
+        ].filter(Boolean).join("\n\n") || undefined,
         onProgress: (m) => console.log(`  ${m}`),
       });
     } finally {
       clearInterval(ticker);
     }
     if (opts.name) result.slug = toSlug(opts.name);
+    if (config?.platforms?.length) result.platforms = result.plan.platforms = config.platforms;
 
     const { planPath, written } = await writeIdeaOutputs(result, idea, root, { force: opts.force });
+    if (config && !config.platforms?.length) {
+      // Record which platforms tickets must be proven on, so `ticket resolve` enforces them.
+      const raw = JSON.parse(readFileSync(configPath(root), "utf-8"));
+      raw.platforms = result.platforms;
+      await writeFile(configPath(root), JSON.stringify(raw, null, 2) + "\n");
+      config.platforms = result.platforms;
+      written.push(configPath(root));
+    }
     const relPlan = path.relative(root, planPath);
     console.log(`\nWrote ${written.length} file(s):`);
     for (const f of written) console.log(`  + ${path.relative(root, f)}`);
@@ -359,12 +424,13 @@ function summarizeIdea(r: IdeaResult): string {
       for (const s of f.stories) {
         stories++;
         if (s.readyForAgent === false) needsHuman++;
-        const tags = [s.readyForAgent === false ? "needs a human decision" : "", s.dependsOn?.length ? `after ${s.dependsOn.join(", ")}` : ""].filter(Boolean);
+        const tags = [s.readyForAgent === false ? "needs a human decision" : "", s.platforms?.length ? `only ${s.platforms.join(", ")}` : "", s.dependsOn?.length ? `after ${s.dependsOn.join(", ")}` : ""].filter(Boolean);
         lines.push(`    [story] ${s.id} ${s.title}${tags.length ? `  (${tags.join("; ")})` : ""}`);
       }
     }
   }
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  lines.push("", `Platforms every ticket must be proven on: ${r.platforms.join(", ")}`);
   lines.push("", `${plural(r.plan.epics.length, "epic")}, ${plural(stories, "story").replace(/storys$/, "stories")} (${stories - needsHuman} ready-for-agent, ${needsHuman} need a human decision first).`);
   if (r.assumptions.length) {
     lines.push("", "Assumptions Claude made (review these):", ...r.assumptions.map((a) => `  - ${a}`));
