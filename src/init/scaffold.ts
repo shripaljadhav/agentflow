@@ -26,6 +26,31 @@ export interface InitOptions {
   baseBranch?: string;
   /** Platforms the product supports, e.g. ["web-desktop", "web-mobile"]. */
   platforms?: Platform[];
+  /** AI coding tools to write a pointer file for, so each one loads AGENTS.md. */
+  agents?: AgentTool[];
+}
+
+/**
+ * AGENTS.md is the one rulebook. Tools that don't read it on their own get a
+ * small file in the place they do look, pointing at (or importing) it.
+ */
+export const AGENT_TOOLS = {
+  cursor: { file: ".cursor/rules/agentflow.mdc", template: "cursor.mdc.tmpl", label: "Cursor" },
+  claude: { file: "CLAUDE.md", template: "CLAUDE.md.tmpl", label: "Claude Code" },
+  copilot: { file: ".github/copilot-instructions.md", template: "copilot-instructions.md.tmpl", label: "GitHub Copilot" },
+  gemini: { file: "GEMINI.md", template: "GEMINI.md.tmpl", label: "Gemini CLI" },
+} as const;
+export type AgentTool = keyof typeof AGENT_TOOLS;
+
+export function parseAgentTools(list: string): AgentTool[] {
+  const names = list.split(/[,\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (names.includes("all")) return Object.keys(AGENT_TOOLS) as AgentTool[];
+  for (const n of names) {
+    if (!(n in AGENT_TOOLS)) {
+      throw new Error(`--agents: unknown tool "${n}". Supported: ${Object.keys(AGENT_TOOLS).join(", ")}, or all.`);
+    }
+  }
+  return [...new Set(names)] as AgentTool[];
 }
 
 function render(template: string, vars: Record<string, string>): string {
@@ -42,9 +67,12 @@ async function writeIfAbsent(filePath: string, content: string, created: string[
   created.push(filePath);
 }
 
-export async function scaffoldProject(opts: InitOptions): Promise<{ created: string[]; skipped: string[] }> {
+export async function scaffoldProject(
+  opts: InitOptions,
+): Promise<{ created: string[]; skipped: string[]; notes: string[] }> {
   const created: string[] = [];
   const skipped: string[] = [];
+  const notes: string[] = [];
   const evidenceDir = "docs/evidence";
   const trackerLabel = TRACKER_LABELS[opts.tracker] ?? opts.tracker;
 
@@ -63,6 +91,18 @@ export async function scaffoldProject(opts: InitOptions): Promise<{ created: str
 
   const agentsMd = render(readFileSync(path.join(TEMPLATES_ROOT, "AGENTS.md.tmpl"), "utf-8"), vars);
   await writeIfAbsent(path.join(opts.projectRoot, "AGENTS.md"), agentsMd, created, skipped);
+
+  for (const tool of opts.agents ?? []) {
+    const { file, template, label } = AGENT_TOOLS[tool];
+    const target = path.join(opts.projectRoot, file);
+    const before = skipped.length;
+    const rendered = render(readFileSync(path.join(TEMPLATES_ROOT, "agents", template), "utf-8"), vars);
+    await writeIfAbsent(target, rendered, created, skipped);
+    if (skipped.length > before && !readFileSync(target, "utf-8").includes("AGENTS.md")) {
+      notes.push(`${file} already exists, so ${label} won't see AgentFlow's rules yet. Add a line pointing it at AGENTS.md` +
+        (tool === "claude" || tool === "gemini" ? ` (the line \`@AGENTS.md\` imports it).` : "."));
+    }
+  }
 
   const contextMd = render(readFileSync(path.join(TEMPLATES_ROOT, "CONTEXT.md.tmpl"), "utf-8"), vars);
   await writeIfAbsent(path.join(opts.projectRoot, "CONTEXT.md"), contextMd, created, skipped);
@@ -114,5 +154,5 @@ export async function scaffoldProject(opts: InitOptions): Promise<{ created: str
     await writeIfAbsent(path.join(opts.projectRoot, "docs", "runbooks", "auto-trigger.md"), runbook, created, skipped);
   }
 
-  return { created, skipped };
+  return { created, skipped, notes };
 }
