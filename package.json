@@ -24,7 +24,9 @@
   "scripts": {
     "agentflow": "tsx src/cli.ts",
     "build": "tsc -p .",
-    "prepare": "npm run build"
+    "prepare": "npm run build",
+    "test": "node --import tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p test"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",

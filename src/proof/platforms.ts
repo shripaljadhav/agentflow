@@ -127,3 +127,15 @@ export function platformsFromTicketBody(body: string): Platform[] | undefined {
   const list = m[1].split(/[,\s]+/).map((s) => s.trim().replace(/`/g, "")).filter(Boolean);
   return assertPlatforms(list, "The ticket's \"Prove on\" line");
 }
+
+/**
+ * Which platforms a ticket must be proven on before it can be resolved: its own
+ * "Prove on:" line, else every platform the project supports, else (none
+ * configured) no requirement, so any one verified session is enough.
+ */
+export function requiredPlatforms(ticketBody: string, projectPlatforms: Platform[] | undefined): { platforms: Platform[]; source: string } {
+  const fromTicket = platformsFromTicketBody(ticketBody);
+  if (fromTicket) return { platforms: fromTicket, source: 'the ticket\'s "Prove on" line' };
+  if (projectPlatforms?.length) return { platforms: projectPlatforms, source: '"platforms" in agentflow.config.json' };
+  return { platforms: [], source: "no platforms configured" };
+}

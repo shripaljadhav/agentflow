@@ -8,7 +8,7 @@ import { buildTracker } from "./trackers/registry.js";
 import type { TrackerAdapter } from "./trackers/types.js";
 import { assertValidSpec } from "./proof/schema.js";
 import { runAcceptance, sessionTargets, type SessionResult } from "./proof/runner.js";
-import { WEB_PLATFORMS, assertPlatforms, platformsFromTicketBody, type Platform } from "./proof/platforms.js";
+import { WEB_PLATFORMS, assertPlatforms, requiredPlatforms, type Platform } from "./proof/platforms.js";
 import { verifySession } from "./proof/verify.js";
 import { exportEvidence, exportEvidenceWithoutTrace, fileSizeMB } from "./proof/evidence.js";
 import { existsSync, readFileSync } from "node:fs";
@@ -45,17 +45,6 @@ async function readSession(sessionId: string): Promise<SessionResult> {
   const file = path.join(sessionsDir(), sessionId, "verdict.json");
   if (!existsSync(file)) throw new Error(`No proof session "${sessionId}" (looked for ${path.relative(process.cwd(), file)}).`);
   return JSON.parse(await readFile(file, "utf-8")) as SessionResult;
-}
-
-/**
- * Which platforms a ticket must be proven on: its own "Prove on:" line, else
- * every platform the project supports, else (none configured) no requirement.
- */
-function requiredPlatforms(ticketBody: string, config: AgentFlowConfig): { platforms: Platform[]; source: string } {
-  const fromTicket = platformsFromTicketBody(ticketBody);
-  if (fromTicket) return { platforms: fromTicket, source: 'the ticket\'s "Prove on" line' };
-  if (config.platforms?.length) return { platforms: config.platforms, source: '"platforms" in agentflow.config.json' };
-  return { platforms: [], source: "no platforms configured" };
 }
 
 function splitList(s: string): string[] {
@@ -156,7 +145,7 @@ ticket
       return;
     }
 
-    const required = requiredPlatforms((await tracker.getTicket(id)).description ?? "", config);
+    const required = requiredPlatforms((await tracker.getTicket(id)).description ?? "", config.platforms);
     const notCovered = required.platforms.filter((p) => !verdict.provenPlatforms.includes(p));
     if (notCovered.length) {
       console.warn(
@@ -221,7 +210,7 @@ ticket
       for (const p of verdict.provenPlatforms) proven.add(p);
     }
 
-    const { platforms: required, source } = requiredPlatforms((await tracker.getTicket(id)).description ?? "", config);
+    const { platforms: required, source } = requiredPlatforms((await tracker.getTicket(id)).description ?? "", config.platforms);
     const missing = required.filter((p) => !proven.has(p));
     if (missing.length) {
       console.error(

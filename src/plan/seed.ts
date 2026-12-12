@@ -48,8 +48,10 @@ export async function seedPlan(plan: PlanSpec, tracker: TrackerAdapter, statePat
   // Pass 2: dependency links, only once every node they reference exists.
   for (const node of nodes) {
     if (node.dependsOn.length === 0) continue;
-    const alreadyLinked = state.linkedDeps[node.id] ?? [];
     for (const depId of node.dependsOn) {
+      // Re-read on every iteration: a node with several dependencies records
+      // each link as it's made, and each checkpoint must keep the earlier ones.
+      const alreadyLinked = state.linkedDeps[node.id] ?? [];
       if (alreadyLinked.includes(depId)) continue;
       const nodeTrackerId = state.nodes[node.id]?.trackerId;
       const depTrackerId = state.nodes[depId]?.trackerId;

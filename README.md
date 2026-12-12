@@ -356,6 +356,18 @@ same generic rulebook for every project; only your domain-specific `CONTEXT.md` 
 are meant to fill in over time, on purpose, rather than being guessed upfront.
 
 Full command reference for the proof runner: [`docs/proof-cli.md`](docs/proof-cli.md).
+
+### Running the tests
+
+```bash
+npm test          # unit + integration tests (node:test), ~6s
+npm run typecheck # source and tests
+```
+
+The browser tests in [`test/runner.test.ts`](test/runner.test.ts) drive a real Chromium and are
+skipped when it isn't installed (`npx playwright install chromium`). Nothing in the suite calls
+a real tracker or the real Anthropic API: [`test/helpers.ts`](test/helpers.ts) provides an
+in-memory tracker and a local stand-in for the Messages API.
 Getting-started walkthrough: [`docs/getting-started.md`](docs/getting-started.md).
 
 ---
