@@ -115,7 +115,14 @@ export function targetsFor(specTargets: ProofTarget[] | undefined, projectPlatfo
 
 /** Reads the platforms a ticket must be proven on from its body (the line `agentflow plan seed` writes). */
 export function platformsFromTicketBody(body: string): Platform[] | undefined {
-  const m = /^Prove on:\s*(.+)$/im.exec(body);
+  // Trackers that store HTML (Azure DevOps, or a body edited in a rich-text UI) wrap
+  // lines in tags; strip them and markdown emphasis so the line still matches.
+  const text = body
+    .replace(/<br\s*\/?>|<\/(p|div|li|h\d)>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/[*_]{1,2}(Prove on:)[*_]{1,2}/gi, "$1");
+  const m = /^\s*Prove on:\s*(.+)$/im.exec(text);
   if (!m) return undefined;
   const list = m[1].split(/[,\s]+/).map((s) => s.trim().replace(/`/g, "")).filter(Boolean);
   return assertPlatforms(list, "The ticket's \"Prove on\" line");

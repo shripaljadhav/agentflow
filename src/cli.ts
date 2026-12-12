@@ -47,6 +47,17 @@ async function readSession(sessionId: string): Promise<SessionResult> {
   return JSON.parse(await readFile(file, "utf-8")) as SessionResult;
 }
 
+/**
+ * Which platforms a ticket must be proven on: its own "Prove on:" line, else
+ * every platform the project supports, else (none configured) no requirement.
+ */
+function requiredPlatforms(ticketBody: string, config: AgentFlowConfig): { platforms: Platform[]; source: string } {
+  const fromTicket = platformsFromTicketBody(ticketBody);
+  if (fromTicket) return { platforms: fromTicket, source: 'the ticket\'s "Prove on" line' };
+  if (config.platforms?.length) return { platforms: config.platforms, source: '"platforms" in agentflow.config.json' };
+  return { platforms: [], source: "no platforms configured" };
+}
+
 function splitList(s: string): string[] {
   return s.split(/[,\s]+/).map((x) => x.trim()).filter(Boolean);
 }
@@ -145,6 +156,15 @@ ticket
       return;
     }
 
+    const required = requiredPlatforms((await tracker.getTicket(id)).description ?? "", config);
+    const notCovered = required.platforms.filter((p) => !verdict.provenPlatforms.includes(p));
+    if (notCovered.length) {
+      console.warn(
+        `Note: this session doesn't prove ${notCovered.join(", ")}, which ${id} needs (${required.source}). ` +
+          `Attaching it anyway; "ticket resolve" will need another session covering those.`,
+      );
+    }
+
     const zipPath = path.join(sessionDir, "evidence.zip");
     await exportEvidence(session, zipPath);
     let finalZip = zipPath;
@@ -165,6 +185,7 @@ ticket
         `**agentflow proof: ${session.passed ? "PASS" : "FAIL"}**`,
         `Session: \`${session.sessionId}\``,
         `Platforms proven: ${verdict.provenPlatforms.join(", ") || "none"}`,
+        ...(notCovered.length ? [`Platforms still needing proof: ${notCovered.join(", ")}`] : []),
         ``,
         ...targetLines,
         ``,
@@ -200,15 +221,12 @@ ticket
       for (const p of verdict.provenPlatforms) proven.add(p);
     }
 
-    // Which platforms this ticket must be proven on: its own "Prove on:" line,
-    // else every platform the project supports, else (none configured) any one.
-    const fromTicket = platformsFromTicketBody((await tracker.getTicket(id)).description ?? "");
-    const required = fromTicket ?? config.platforms ?? [];
+    const { platforms: required, source } = requiredPlatforms((await tracker.getTicket(id)).description ?? "", config);
     const missing = required.filter((p) => !proven.has(p));
     if (missing.length) {
       console.error(
         `Refusing to resolve ${id}: no verified proof yet on ${missing.join(", ")}.\n` +
-          ` Required: ${required.join(", ")} (${fromTicket ? 'from the ticket\'s "Prove on" line' : '"platforms" in agentflow.config.json'}).\n` +
+          ` Required: ${required.join(", ")} (${source}).\n` +
           ` Proven:   ${[...proven].join(", ") || "none"}.\n` +
           ` Add targets for the missing platforms to the acceptance spec and run "agentflow proof run" again.`,
       );

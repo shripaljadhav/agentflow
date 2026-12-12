@@ -33,6 +33,7 @@ jobs:
         run: npm install -g git+https://github.com/shripaljadhav/agentflow.git
 
       - name: Install Playwright browsers
+        # Add webkit and/or firefox here if your acceptance specs use them.
         run: npx -y playwright install --with-deps chromium
 
       - name: Run Claude Code against this issue
@@ -55,9 +56,13 @@ jobs:
                {{EVIDENCE_DIR}}/<story>/acceptance.yaml for this story's
                acceptance criteria, then run:
                agentflow proof run <spec> --headless true
-               If it fails, fix the real bug and re-run — never weaken the
-               spec just to make it pass.
+               It runs once per platform in agentflow.config.json (phone,
+               tablet, desktop, large screen) unless the issue has a
+               "Prove on:" line. If any platform fails, fix the real bug and
+               re-run — never weaken the spec or drop a platform to make it pass.
             5. Run `agentflow ticket attach-evidence ${{ github.event.issue.number }} <sessionId>`.
+               If it says platforms still need proof, add targets for them,
+               run the proof again, and attach that session too.
             6. Commit, push your branch, and open a pull request against
                {{BASE_BRANCH}} whose description includes
                "Closes #${{ github.event.issue.number }}" and links the

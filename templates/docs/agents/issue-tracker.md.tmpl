@@ -12,7 +12,11 @@ same commands work no matter which tracker this project (or any other AgentFlow 
 | Claim a ticket (assign + mark in progress) | `agentflow ticket claim <id>` |
 | Comment progress or a question | `agentflow ticket comment <id> "<text>"` |
 | Attach proof evidence | `agentflow ticket attach-evidence <id> <session-id>` |
-| Resolve (only after a verified passing proof) | `agentflow ticket resolve <id>` |
+| Resolve (only after a verified passing proof on every platform it affects) | `agentflow ticket resolve <id> --session <session-id>` |
+
+A ticket's `Prove on:` line (written by `agentflow plan seed`) lists the platforms it must be
+proven on: `web-desktop`, `web-mobile`, `web-tablet`, `web-large`. Without one, every platform
+in `agentflow.config.json` applies.
 
 **The ticket is the requirement.** Title, description, acceptance criteria and labels are the
 agreed scope. A generated plan or implementation note never overrides the ticket it was written
