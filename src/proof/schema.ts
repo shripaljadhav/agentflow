@@ -56,6 +56,12 @@ export interface AcceptanceSpec {
    */
   targets?: ProofTarget[];
   steps: Step[];
+  /**
+   * Takes the spec out of the regression suite `agentflow gate` replays, with
+   * the reason, e.g. "Checkout redesigned in #142; replaced by 142-checkout".
+   * Only for behaviour that was changed on purpose: never to silence a failure.
+   */
+  retired?: string;
 }
 
 export function assertValidSpec(spec: unknown): AcceptanceSpec {
@@ -71,6 +77,9 @@ export function assertValidSpec(spec: unknown): AcceptanceSpec {
       throw new Error(`steps[${i}] is missing "action".`);
     }
     if ((step as Step).only !== undefined) assertPlatforms((step as Step).only, `steps[${i}].only`);
+  }
+  if (s.retired !== undefined && (typeof s.retired !== "string" || !s.retired.trim())) {
+    throw new Error('"retired" must be the reason the spec no longer applies, e.g. "Replaced by 142-new-checkout".');
   }
   if (s.targets !== undefined && (!Array.isArray(s.targets) || s.targets.length === 0)) {
     throw new Error('"targets" must be a non-empty list when given.');

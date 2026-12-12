@@ -134,13 +134,25 @@ the evidence capture) is broken — stop and fix it rather than attaching an unv
 
 ```bash
 agentflow ticket attach-evidence <ticket-id> <sessionId>
+agentflow gate
 agentflow ticket resolve <ticket-id> --session <sessionId>
 ```
 
-`resolve` itself refuses to run against anything but a verified, passing session that proved
-every platform the ticket affects (its `Prove on:` line, or else every platform in the config).
-This is enforced by the CLI, not just a convention you have to remember. If platforms were
-proven in separate runs, pass every session: `--session <id1> <id2>`.
+`agentflow gate` runs the project's own checks and replays every acceptance spec ever proven
+under the evidence folder, on every platform. If something that used to work fails, fix the
+change, never the old spec. An old spec may change or be `retired: "<reason>"` only when the
+ticket changes that behaviour on purpose; say so in the ticket comment.
+
+`resolve` itself refuses to run unless the session is a verified pass that proved every platform
+the ticket affects (its `Prove on:` line, or else every platform in the config), **and** the gate
+passed on exactly the current code with this ticket's spec in it. This is enforced by the CLI,
+not just a convention. If platforms were proven in separate runs, pass every session:
+`--session <id1> <id2>`.
+
+**Bugs** (label `bug`/`defect`, or a tracker item of type Bug): write the spec that reproduces
+the bug and run it **before** touching the code; it must fail at the step that shows the bug. Fix
+it, run the same spec unchanged, run the gate, then
+`agentflow ticket resolve <id> --before <failing-session> --session <passing-session>`.
 
 ### Tickets with no browser surface
 
@@ -157,6 +169,7 @@ have been part of a vertical ticket instead.
 - Never invent or relax a ticket's acceptance criteria to make implementation easier.
 - Never resolve a ticket without a verified, passing proof session (or an explicit, stated
   reason the gate doesn't apply) attached first.
+- Never edit, weaken or retire an earlier acceptance spec to get `agentflow gate` to pass.
 - Never authenticate a tracker on the user's behalf (e.g. run an interactive `az login`,
   `gh auth login`, or mint a Jira/Linear API key) — tracker credentials are the user's to set
   up; if a command fails on missing auth, say so and stop rather than working around it.

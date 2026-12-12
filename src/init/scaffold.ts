@@ -3,7 +3,7 @@ import type { Platform } from "../proof/platforms.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { AgentFlowConfig } from "../config.js";
+import type { AgentFlowConfig, ProjectCheck } from "../config.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const TEMPLATES_ROOT = path.resolve(__dirname, "..", "..", "templates");
@@ -26,6 +26,38 @@ export interface InitOptions {
   baseBranch?: string;
   /** Platforms the product supports, e.g. ["web-desktop", "web-mobile"]. */
   platforms?: Platform[];
+  /** Also write a GitHub Actions workflow that runs `agentflow gate` on every pull request. */
+  withGateCi?: boolean;
+}
+
+/**
+ * Finds the checks an existing project already has (tests, type checks,
+ * linters), so `agentflow gate` runs them from day one. Only commands that are
+ * clearly defined in the project are picked up; nothing is guessed.
+ */
+export function detectChecks(root: string): ProjectCheck[] {
+  const checks: ProjectCheck[] = [];
+  const pkgPath = path.join(root, "package.json");
+  if (existsSync(pkgPath)) {
+    try {
+      const scripts: Record<string, string> = JSON.parse(readFileSync(pkgPath, "utf-8")).scripts ?? {};
+      const pm = existsSync(path.join(root, "pnpm-lock.yaml")) ? "pnpm" : existsSync(path.join(root, "yarn.lock")) ? "yarn" : "npm";
+      const run = (s: string) => (pm === "npm" ? (s === "test" ? "npm test" : `npm run ${s}`) : `${pm} ${s}`);
+      for (const [script, name] of [["typecheck", "Type check"], ["lint", "Lint"], ["test", "Tests"]] as const) {
+        const cmd = scripts[script];
+        if (cmd && !/no test specified/.test(cmd)) checks.push({ name, run: run(script) });
+      }
+    } catch {
+      /* unreadable package.json: detect nothing */
+    }
+  }
+  if (existsSync(path.join(root, "go.mod"))) checks.push({ name: "Go tests", run: "go test ./..." });
+  if (existsSync(path.join(root, "Cargo.toml"))) checks.push({ name: "Rust tests", run: "cargo test" });
+  if (["pytest.ini", "conftest.py", "tox.ini"].some((f) => existsSync(path.join(root, f))) ||
+      (existsSync(path.join(root, "pyproject.toml")) && /pytest/.test(readFileSync(path.join(root, "pyproject.toml"), "utf-8")))) {
+    checks.push({ name: "Python tests", run: "pytest" });
+  }
+  return checks;
 }
 
 function render(template: string, vars: Record<string, string>): string {
@@ -91,6 +123,8 @@ export async function scaffoldProject(opts: InitOptions): Promise<{ created: str
     evidenceDir,
     ...(opts.platforms?.length ? { platforms: opts.platforms } : {}),
   };
+  const checks = detectChecks(opts.projectRoot);
+  if (checks.length) config.checks = checks;
   await writeIfAbsent(
     path.join(opts.projectRoot, "agentflow.config.json"),
     JSON.stringify(config, null, 2) + "\n",
@@ -99,6 +133,11 @@ export async function scaffoldProject(opts: InitOptions): Promise<{ created: str
   );
 
   await mkdir(path.join(opts.projectRoot, evidenceDir), { recursive: true });
+
+  if (opts.withGateCi || opts.withAutoTrigger) {
+    const gateWorkflow = render(readFileSync(path.join(TEMPLATES_ROOT, "github", "agentflow-gate.yml.tmpl"), "utf-8"), vars);
+    await writeIfAbsent(path.join(opts.projectRoot, ".github", "workflows", "agentflow-gate.yml"), gateWorkflow, created, skipped);
+  }
 
   if (opts.withAutoTrigger) {
     if (opts.tracker !== "github") {

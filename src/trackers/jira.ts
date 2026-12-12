@@ -110,6 +110,7 @@ export class JiraAdapter implements TrackerAdapter {
       labels: data.fields.labels ?? [],
       state: data.fields.status?.name,
       assignee: data.fields.assignee?.displayName,
+      type: data.fields.issuetype?.name,
     };
   }
 

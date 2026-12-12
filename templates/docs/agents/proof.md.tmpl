@@ -92,12 +92,36 @@ on-disk verdict matches the session being verified — it is a **local** integri
 tamper-proof third-party attestation. If your organisation needs that stronger guarantee, pair
 this with uploading the raw session directory to storage you don't control.
 
-## 4. Attach and resolve
+## 4. Check nothing else broke
+
+```bash
+agentflow gate            # project checks + every spec under {{EVIDENCE_DIR}}/, on every platform
+agentflow gate --list     # what the suite contains
+```
+
+Keep the spec where it is after the ticket is done: it becomes part of the regression suite, and
+every later change has to keep it passing. If the gate says the app isn't running, start it (or
+set `devStackCommand` in `agentflow.config.json` so the gate starts and stops it itself).
+
+When a later ticket changes this behaviour **on purpose**, update the spec to the new behaviour or
+retire it with the reason:
+
+```yaml
+retired: "Checkout redesigned in #142; covered by 142-new-checkout/acceptance.yaml"
+```
+
+Never edit or retire a spec only because it fails.
+
+## 5. Attach and resolve
 
 ```bash
 agentflow ticket attach-evidence <ticket-id> <session-id>
-agentflow ticket resolve <ticket-id> --session <session-id>
+agentflow ticket resolve <ticket-id> --session <session-id>             # add --before <id> for bugs
 ```
+
+`resolve` also refuses unless `agentflow gate` passed on exactly the current code, with this
+ticket's spec in the suite. For a bug, record the spec failing **before** you change any code and
+pass that session as `--before`: the same spec has to fail before the fix and pass after it.
 
 `resolve` refuses unless the session is a verified pass **and** it proved every platform the
 ticket affects: the ticket's `Prove on:` line, or else every platform in

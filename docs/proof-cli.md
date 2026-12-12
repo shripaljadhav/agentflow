@@ -86,9 +86,9 @@ When a step only makes sense on some screens (opening a hamburger menu, say), li
 
 A target where `only` skipped every step fails: nothing was proven on it.
 
-### The resolve rule
+### The resolve rule (platforms)
 
-`agentflow ticket resolve` needs a verified proof on **every platform the ticket affects**:
+`agentflow ticket resolve` also needs a verified proof on **every platform the ticket affects**:
 
 1. the platforms on the ticket's `Prove on:` line, which `agentflow plan seed` writes for stories with `platforms` in the plan;
 2. otherwise every platform in `agentflow.config.json`;
@@ -96,6 +96,57 @@ A target where `only` skipped every step fails: nothing was proven on it.
 
 You can pass several sessions (`--session <id1> <id2>`) when platforms were proven in
 separate runs. A missing platform is refused just like a failed one.
+
+## `agentflow gate`
+
+Shows that nothing else broke. In order:
+
+1. Runs every command in `checks` in `agentflow.config.json` (tests, type checks, linters) from
+   the project root. Each must exit 0. `agentflow init` fills `checks` in from what the project
+   already has (`package.json` scripts `typecheck`, `lint`, `test`; `go test`; `cargo test`;
+   `pytest`).
+2. Replays the **regression suite**: every `acceptance.yaml` (or `*.acceptance.yaml`) under the
+   evidence folder, on every target, with video and trace like any proof run. If the app isn't
+   reachable and `devStackCommand` is set, the gate starts it, waits for `appUrl`, and stops it
+   afterwards. A spec that fails is retried once (`gate.retries`); one that passes on the retry is
+   reported as **flaky**.
+3. Records the result in `.agentflow-sessions/gates/<id>/gate.json`, with a fingerprint of the
+   exact code it checked (every tracked and untracked file, committed or not).
+
+| Option | |
+|---|---|
+| `--list` | Show the checks and specs in the suite without running anything |
+| `--base-url <url>` | Where the app runs, overriding every spec's `baseUrl` (default: `appUrl`) |
+| `--no-boot` | Never start the dev stack |
+| `--checks-only`, `--regression-only` | Partial runs for debugging; they never count as a pass |
+
+A spec for behaviour that was changed on purpose can leave the suite with
+`retired: "<reason>"`. Retired specs are listed in every gate result, so they stay visible.
+
+Config:
+
+```json
+{
+  "checks": [{ "name": "Tests", "run": "npm test", "timeoutSeconds": 1200 }],
+  "bugLabels": ["bug", "defect"],
+  "gate": { "required": true, "retries": 1, "bootTimeoutSeconds": 120 }
+}
+```
+
+### What `ticket resolve` requires
+
+1. Every `--session` is a verified pass, and together they cover every platform the ticket affects.
+2. A passing gate whose fingerprint matches the code **as it is now**. Change anything after the
+   gate (code or specs) and you have to run it again.
+3. That gate's suite contains each session's spec, unchanged (matched by a hash of its steps and
+   targets), so the feature stays protected from then on.
+4. For bugs (a `bugLabels` label, or a tracker item of type Bug): `--before <session>` ran the same
+   spec earlier and **failed**, at a step after the first one (so the app was up and the failure
+   is the behaviour), on different code that is an ancestor of the fixed commit.
+
+On success, resolve posts a comment on the ticket listing the proof sessions, the gate, and the
+before/after bug sessions. `"gate": { "required": false }` switches rule 2 and 3 off; resolve then
+says so in its output and its comment.
 
 ## `clear_cookies`
 
