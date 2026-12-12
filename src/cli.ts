@@ -3,7 +3,7 @@ import { Command } from "commander";
 import path from "node:path";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { scaffoldProject, detectChecks, parseAgentTools, AGENT_TOOLS } from "./init/scaffold.js";
-import { loadConfig, sessionsDir, configPath, type AgentFlowConfig } from "./config.js";
+import { loadConfig, sessionsDir, configPath, type AgentFlowConfig, type AgentPreset, type AutopilotLevel } from "./config.js";
 import { buildTracker } from "./trackers/registry.js";
 import type { TrackerAdapter } from "./trackers/types.js";
 import { assertValidSpec } from "./proof/schema.js";
@@ -21,6 +21,14 @@ import { planStatus, renderPlanStatus } from "./plan/status.js";
 import { statePathFor } from "./plan/state.js";
 import yaml from "js-yaml";
 import { codeState, isAncestor } from "./gate/git.js";
+import { attachEvidence } from "./tickets/attach.js";
+import { DEFAULT_MODEL } from "./ai/structured.js";
+import { applyTriage, decideTriage, triageAll } from "./triage/triage.js";
+import { buildQueue } from "./autopilot/queue.js";
+import { runAutopilot } from "./autopilot/run.js";
+import { Repo } from "./autopilot/repo.js";
+import { deployTo, release, renderDeploy } from "./deploy/deploy.js";
+import { createProject } from "./new/create.js";
 import { runGate, listGates, renderGate } from "./gate/gate.js";
 import { loadSuite } from "./gate/regression.js";
 import { assessResolve, isBug } from "./gate/resolve.js";
@@ -70,6 +78,9 @@ program
   .option("--base-branch <branch>", "Branch the auto-trigger workflow checks out and opens PRs against", "main")
   .option("--platforms <list>", `Comma-separated platforms the product supports: ${WEB_PLATFORMS.join(", ")}`)
   .option("--agents <list>", `AI tools to write an instructions file for, so each loads AGENTS.md: ${Object.keys(AGENT_TOOLS).join(", ")}, or all`)
+  .option("--with-autopilot", "Set up the autopilot: config, runbook, and on GitHub its workflow, the gate workflow and issue forms", false)
+  .option("--autopilot-level <level>", "assist (opens PRs) | merge (merges and closes) | full (also releases)", "assist")
+  .option("--agent <preset>", "Coding agent the autopilot runs: claude | codex | cursor | gemini", "claude")
   .action(async (opts) => {
     const trackerConfig = JSON.parse(opts.trackerConfig);
     const platforms = opts.platforms ? assertPlatforms(splitList(opts.platforms), "--platforms") : undefined;
@@ -86,6 +97,9 @@ program
       baseBranch: opts.baseBranch,
       platforms,
       agents,
+      withAutopilot: opts.withAutopilot,
+      autopilotLevel: assertLevel(opts.autopilotLevel),
+      agentPreset: assertPreset(opts.agent),
     });
     console.log(`Created ${created.length} file(s):`);
     for (const f of created) console.log(`  + ${path.relative(process.cwd(), f)}`);
@@ -151,55 +165,11 @@ ticket
   .action(async (id, sessionId) => {
     const config = loadConfig();
     const tracker = await requireTracker(config);
-    const sessionDir = path.join(sessionsDir(), sessionId);
     const session = await readSession(sessionId);
-
-    const verdict = await verifySession(session);
-    if (!verdict.verified) {
-      console.error(`Refusing to attach: session ${sessionId} did not verify.\n - ${verdict.reasons.join("\n - ")}`);
-      process.exitCode = 1;
-      return;
-    }
-
-    const required = requiredPlatforms((await tracker.getTicket(id)).description ?? "", config.platforms);
-    const notCovered = required.platforms.filter((p) => !verdict.provenPlatforms.includes(p));
+    const { notCovered } = await attachEvidence(tracker, config, id, session);
     if (notCovered.length) {
-      console.warn(
-        `Note: this session doesn't prove ${notCovered.join(", ")}, which ${id} needs (${required.source}). ` +
-          `Attaching it anyway; "ticket resolve" will need another session covering those.`,
-      );
+      console.warn(`Note: this session doesn't prove ${notCovered.join(", ")}, which ${id} needs. "ticket resolve" will need another session covering those.`);
     }
-
-    const zipPath = path.join(sessionDir, "evidence.zip");
-    await exportEvidence(session, zipPath);
-    let finalZip = zipPath;
-    if ((await fileSizeMB(zipPath)) > 55) {
-      finalZip = path.join(sessionDir, "evidence-no-trace.zip");
-      await exportEvidenceWithoutTrace(session, finalZip);
-      console.log("Evidence bundle exceeded 55MB; repacked without trace.zip (video is the required artefact).");
-    }
-
-    const { url } = await tracker.attachFile(id, { filePath: finalZip, fileName: path.basename(finalZip) });
-    const coversLine = session.covers.length ? session.covers.map((c) => `- ${c}`).join("\n") : "(not specified)";
-    const targetLines = sessionTargets(session).map(
-      (t) => `- ${t.passed ? "PASS" : "FAIL"} ${t.platform}: ${t.name} (${t.viewport.width}x${t.viewport.height}, ${t.browser}), ${t.steps.filter((x) => !x.skipped).length} steps`,
-    );
-    await tracker.addComment(
-      id,
-      [
-        `**agentflow proof: ${session.passed ? "PASS" : "FAIL"}**`,
-        `Session: \`${session.sessionId}\``,
-        `Platforms proven: ${verdict.provenPlatforms.join(", ") || "none"}`,
-        ...(notCovered.length ? [`Platforms still needing proof: ${notCovered.join(", ")}`] : []),
-        ``,
-        ...targetLines,
-        ``,
-        url ? `Evidence: ${url}` : `Evidence attached.`,
-        ``,
-        `Acceptance criteria covered:`,
-        coversLine,
-      ].join("\n"),
-    );
     console.log(`Attached evidence for session ${sessionId} to ${id}.`);
   });
 
@@ -337,6 +307,170 @@ program
     process.exitCode = result.passed ? 0 : 1;
   });
 
+// ------------------------------------------------- triage / autopilot ----
+
+program
+  .command("triage [id]")
+  .description("Read new tickets (needs-triage) and make each one ready, ask questions, split it, or hand it to a person")
+  .option("--model <id>", "Claude model to triage with", DEFAULT_MODEL)
+  .action(async (id: string | undefined, opts) => {
+    const config = loadConfig();
+    const tracker = await requireTracker(config);
+    const root = process.cwd();
+    const projectContext = readDocsContext(root);
+    if (id) {
+      const ticket = await tracker.getTicket(id);
+      const decision = await decideTriage(ticket, { model: opts.model, projectContext });
+      const outcome = await applyTriage(tracker, ticket, decision, config);
+      console.log(`${id}: ${decision.outcome} (${decision.kind}). ${decision.reason}${outcome.created.length ? `\nCreated: ${outcome.created.join(", ")}` : ""}`);
+      return;
+    }
+    const results = await triageAll(tracker, config, { model: opts.model, projectContext, log: (l) => console.log(l) });
+    if (!results.length) console.log("Nothing labelled needs-triage.");
+    if (results.some((r) => r.error)) process.exitCode = 1;
+  });
+
+program
+  .command("queue")
+  .description("Show what the autopilot would work on next, and what's waiting and why")
+  .option("--iteration <name>", "Only tickets in this sprint / cycle / iteration / milestone")
+  .action(async (opts) => {
+    const config = loadConfig();
+    const tracker = await requireTracker(config);
+    const queue = await buildQueue(tracker, process.cwd(), { iteration: opts.iteration ?? config.autopilot?.iteration });
+    console.log(`Ready (${queue.ready.length}), in order:`);
+    for (const e of queue.ready) console.log(`  ${e.ticket.id}  ${e.ticket.title}${e.rank.priority < 3.5 ? `  [priority ${e.rank.priority}]` : ""}${e.ticket.iteration ? `  (${e.ticket.iteration})` : ""}`);
+    if (queue.waiting.length) console.log(`Waiting (${queue.waiting.length}):`);
+    for (const w of queue.waiting) console.log(`  ${w.ticket.id}  ${w.ticket.title}: ${w.reason}`);
+  });
+
+program
+  .command("autopilot")
+  .description("Triage new tickets, then build, prove, check and ship ready ones, one at a time, as far as autopilot.level allows")
+  .option("--level <level>", "assist | merge | full (default: autopilot.level in the config, else assist)")
+  .option("--max <n>", "Stop after this many tickets")
+  .option("--iteration <name>", "Only tickets in this sprint / cycle / iteration / milestone")
+  .option("--watch", "Keep running, starting a new cycle every --interval minutes", false)
+  .option("--interval <minutes>", "Minutes between cycles with --watch", "5")
+  .option("--headless <bool>", "true|false", "true")
+  .action(async (opts) => {
+    const config = loadConfig();
+    const tracker = await requireTracker(config);
+    const root = process.cwd();
+    for (;;) {
+      const runs = await runAutopilot({
+        root,
+        config,
+        tracker,
+        level: opts.level ? assertLevel(opts.level) : undefined,
+        headless: opts.headless !== "false",
+        maxTickets: opts.max ? Number(opts.max) : undefined,
+        iteration: opts.iteration,
+        log: (l) => console.log(l),
+      });
+      if (runs.length) {
+        console.log(`\nCycle done: ${runs.map((r) => `${r.ticketId} ${r.status}${r.prUrl ? ` (${r.prUrl})` : ""}`).join(", ")}`);
+      }
+      if (!opts.watch) {
+        if (runs.some((r) => r.status === "needs-human" || r.status === "deploy-failed")) process.exitCode = 2;
+        return;
+      }
+      await new Promise((r) => setTimeout(r, Number(opts.interval) * 60_000));
+    }
+  });
+
+program
+  .command("deploy <environment>")
+  .description("Deploy the current commit to one environment, replay the specs there, and roll back if they fail")
+  .option("--headless <bool>", "true|false", "true")
+  .action(async (environment: string, opts) => {
+    const config = loadConfig();
+    const r = await deployTo(process.cwd(), config, environment, { headless: opts.headless !== "false", log: (l) => console.error(l) });
+    console.log("\n" + renderDeploy(r));
+    process.exitCode = r.outcome === "deployed" ? 0 : 1;
+  });
+
+program
+  .command("release")
+  .description("Deploy to every environment in order (e.g. staging, then production), stopping at the first that fails")
+  .option("--headless <bool>", "true|false", "true")
+  .action(async (opts) => {
+    const config = loadConfig();
+    const results = await release(process.cwd(), config, { headless: opts.headless !== "false", log: (l) => console.error(l) });
+    if (!results.length) console.log('No "environments" in agentflow.config.json.');
+    for (const r of results) console.log("\n" + renderDeploy(r));
+    process.exitCode = results.every((r) => r.outcome === "deployed") ? 0 : 1;
+  });
+
+program
+  .command("new [idea...]")
+  .description("Start a new project from an idea: repository, AgentFlow setup, brief, architecture, plan with a foundation story, then tickets after you confirm")
+  .requiredOption("--dir <path>", "Folder to create the project in (must be empty or not exist)")
+  .requiredOption("--tracker <tracker>", "github | jira | linear | azure-devops")
+  .option("--tracker-config <json>", "Tracker-specific config as a JSON object string", "{}")
+  .option("--file <path>", "Read the idea from a file")
+  .option("--name <name>", "Project name (default: the one Claude picks)")
+  .option("--platforms <list>", `Platforms to support (default: what Claude picks): ${WEB_PLATFORMS.join(", ")}`)
+  .option("--agents <list>", "AI tools to write instruction files for: cursor, claude, copilot, gemini, or all")
+  .option("--autopilot-level <level>", "assist | merge | full", "assist")
+  .option("--agent <preset>", "Coding agent: claude | codex | cursor | gemini", "claude")
+  .option("--app-url <url>", "Where the app will run locally", "127.0.0.1:3000")
+  .option("--model <id>", "Claude model to plan with", DEFAULT_MODEL)
+  .option("-y, --yes", "Create the tickets without asking first", false)
+  .option("--go", "After seeding, run the autopilot straight away", false)
+  .action(async (parts: string[], opts) => {
+    const idea = opts.file ? await readFile(opts.file, "utf-8") : parts.join(" ");
+    if (!idea.trim()) {
+      console.error('Describe the idea, e.g. agentflow new "an app where dog walkers share routes" --dir walk-share --tracker github --tracker-config \'{"repo":"you/walk-share"}\'');
+      process.exit(1);
+    }
+    const started = Date.now();
+    const ticker = setInterval(() => console.log(`  still planning (${Math.round((Date.now() - started) / 1000)}s)…`), 30_000);
+    let made;
+    try {
+      made = await createProject({
+        idea,
+        dir: opts.dir,
+        projectName: opts.name,
+        tracker: opts.tracker,
+        trackerConfig: JSON.parse(opts.trackerConfig),
+        platforms: opts.platforms ? assertPlatforms(splitList(opts.platforms), "--platforms") : undefined,
+        agents: opts.agents ? parseAgentTools(opts.agents) : undefined,
+        level: assertLevel(opts.autopilotLevel),
+        agentPreset: assertPreset(opts.agent),
+        appUrl: opts.appUrl,
+        model: opts.model,
+        onProgress: (m) => console.log(m),
+      });
+    } finally {
+      clearInterval(ticker);
+    }
+    const rel = (f: string) => path.relative(process.cwd(), f);
+    console.log(`\nCreated ${made.result.productName} in ${rel(made.root) || "."} (${made.created.length} AgentFlow files, plus the brief, architecture, ADRs and plan).`);
+    for (const n of made.notes) console.log(`Note: ${n}`);
+    console.log("\n" + summarizeIdea(made.result));
+
+    process.chdir(made.root);
+    const config = loadConfig(made.root);
+    const relPlan = path.relative(made.root, made.planPath);
+    const count = countNodes(made.result.plan);
+    if (!opts.yes) {
+      if (!process.stdin.isTTY || !(await confirm(`\nCreate these ${count} tickets on ${config.tracker}? [y/N] `))) {
+        console.log(`\nNo tickets created yet. Review the plan, then from ${rel(made.root)}: agentflow plan seed ${relPlan}`);
+        return;
+      }
+    }
+    const tracker = await requireTracker(config);
+    const seeded = await seedPlan(made.result.plan, tracker, statePathFor(made.planPath));
+    console.log(describeSeedResult(seeded));
+    new Repo(made.root).commitAll("Record the seeded tickets");
+    console.log(`\nNext: create the GitHub repository (or your remote), push, add the secrets in docs/runbooks/autopilot.md, and the autopilot takes it from the foundation story on. Or run it here: agentflow autopilot`);
+    if (opts.go) {
+      const runs = await runAutopilot({ root: made.root, config, tracker, log: (l) => console.log(l) });
+      console.log(`\nAutopilot: ${runs.map((r) => `${r.ticketId} ${r.status}`).join(", ") || "nothing ready"}`);
+    }
+  });
+
 const plan = program.command("plan").description("Turn a structured Epic/Feature/Story breakdown into real tickets, resumably");
 
 plan
@@ -459,6 +593,16 @@ function readProjectContext(root: string): string | undefined {
   return parts.length ? parts.join("\n\n") : undefined;
 }
 
+/** The project's own words, so triage uses its vocabulary and fits its architecture. */
+function readDocsContext(root: string): string | undefined {
+  const parts: string[] = [];
+  for (const name of ["CONTEXT.md", "docs/product-brief.md", "docs/architecture.md"]) {
+    const p = path.join(root, name);
+    if (existsSync(p)) parts.push(`--- ${name} ---\n${readFileSync(p, "utf-8").slice(0, 6000)}`);
+  }
+  return parts.length ? parts.join("\n\n") : undefined;
+}
+
 function countNodes(spec: PlanSpec): number {
   return spec.epics.reduce((n, e) => n + 1 + e.features.reduce((m, f) => m + 1 + f.stories.length, 0), 0);
 }
@@ -489,6 +633,16 @@ function summarizeIdea(r: IdeaResult): string {
     lines.push("", "Open questions for you:", ...r.openQuestions.map((q) => `  - ${q}`));
   }
   return lines.join("\n");
+}
+
+function assertLevel(level: string): AutopilotLevel {
+  if (!["assist", "merge", "full"].includes(level)) throw new Error(`Autopilot level must be assist, merge or full (got "${level}").`);
+  return level as AutopilotLevel;
+}
+
+function assertPreset(preset: string): AgentPreset {
+  if (!["claude", "codex", "cursor", "gemini"].includes(preset)) throw new Error(`--agent must be claude, codex, cursor or gemini (got "${preset}").`);
+  return preset as AgentPreset;
 }
 
 async function confirm(question: string): Promise<boolean> {

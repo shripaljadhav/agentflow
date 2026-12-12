@@ -32,6 +32,9 @@ export interface AgentFlowConfig {
   checks?: ProjectCheck[];
   /** Labels (or tracker item types) that mark a ticket as a bug. Default: bug, defect. */
   bugLabels?: string[];
+  autopilot?: AutopilotConfig;
+  /** Where releases go, in order: usually { "staging": ..., "production": ... }. */
+  environments?: Record<string, Environment>;
   gate?: {
     /** Require a passing `agentflow gate` on the current code to resolve a ticket. Default true. */
     required?: boolean;
@@ -40,6 +43,52 @@ export interface AgentFlowConfig {
     /** Seconds to wait for the dev stack to come up when the gate boots it. Default 120. */
     bootTimeoutSeconds?: number;
   };
+}
+
+export type AutopilotLevel = "assist" | "merge" | "full";
+
+export interface AutopilotConfig {
+  /**
+   * How far it goes without a person:
+   *  - assist: implements, proves and opens a pull request; a person merges (default)
+   *  - merge:  also merges once every check passes, then closes the ticket
+   *  - full:   also deploys (staging, then production) and closes the ticket only once it's live
+   */
+  level?: AutopilotLevel;
+  /** The coding agent: a preset (claude, codex, cursor, gemini) or a full command. */
+  agent?: { preset?: AgentPreset; command?: string; timeoutMinutes?: number };
+  /** Tries per ticket before handing it to a person. Default 2. */
+  maxAttempts?: number;
+  /** Branch work starts from and merges into. Default: the repository's current branch. */
+  baseBranch?: string;
+  /** Only work on tickets planned in this sprint / cycle / iteration / milestone. */
+  iteration?: string;
+  /** Triage needs-triage tickets at the start of each cycle. Default true. */
+  triage?: boolean;
+  /**
+   * Paths a person must review: a change touching any of them stops at a pull
+   * request, whatever the level. Globs: "*" within a folder, "**" across folders.
+   */
+  humanReviewPaths?: string[];
+}
+
+export type AgentPreset = "claude" | "codex" | "cursor" | "gemini";
+
+export interface Environment {
+  /** Shell command that deploys the current commit (AGENTFLOW_COMMIT is set). */
+  deploy: string;
+  /** Where it's served once deployed. */
+  url: string;
+  /** Command that puts the previous release back (AGENTFLOW_PREVIOUS_COMMIT is set). */
+  rollback?: string;
+  /**
+   * Which regression specs to replay there: "all" (default for staging) or
+   * "smoke" (default for production: only specs with `smoke: true`, which must
+   * be safe to run against real data).
+   */
+  specs?: "all" | "smoke";
+  /** Seconds to wait for the url to answer after deploying. Default 300. */
+  readyTimeoutSeconds?: number;
 }
 
 export interface ProjectCheck {
@@ -67,6 +116,22 @@ export function loadConfig(projectRoot = process.cwd()): AgentFlowConfig {
     throw new Error(`${DEFAULT_CONFIG_FILENAME} is missing the required "tracker" field.`);
   }
   if (parsed.platforms !== undefined) assertPlatforms(parsed.platforms, `${DEFAULT_CONFIG_FILENAME} "platforms"`);
+  const level = parsed.autopilot?.level;
+  if (level !== undefined && !["assist", "merge", "full"].includes(level)) {
+    throw new Error(`${DEFAULT_CONFIG_FILENAME} "autopilot.level" must be assist, merge or full (got "${level}").`);
+  }
+  const preset = parsed.autopilot?.agent?.preset;
+  if (preset !== undefined && !["claude", "codex", "cursor", "gemini"].includes(preset)) {
+    throw new Error(`${DEFAULT_CONFIG_FILENAME} "autopilot.agent.preset" must be claude, codex, cursor or gemini (got "${preset}").`);
+  }
+  for (const [name, env] of Object.entries(parsed.environments ?? {})) {
+    if (!env || typeof env.deploy !== "string" || typeof env.url !== "string") {
+      throw new Error(`${DEFAULT_CONFIG_FILENAME} "environments.${name}" needs "deploy" (a command) and "url".`);
+    }
+  }
+  if (level === "full" && !Object.keys(parsed.environments ?? {}).length) {
+    throw new Error(`${DEFAULT_CONFIG_FILENAME}: autopilot level "full" deploys, so it needs "environments" (e.g. staging and production).`);
+  }
   if (parsed.checks !== undefined) {
     if (!Array.isArray(parsed.checks)) throw new Error(`${DEFAULT_CONFIG_FILENAME} "checks" must be a list of { "name", "run" }.`);
     for (const [i, c] of parsed.checks.entries()) {

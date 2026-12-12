@@ -20,6 +20,7 @@ thing is free, self-hostable, and has no dependency beyond your own tracker.
 
 Pick the section that matches what you're trying to do right now:
 
+- **["I want it to run on its own, from idea or ticket to production"](docs/autopilot.md)** — the autopilot: triage, build, prove, check nothing broke, merge, release, close.
 - **["I have an idea, not a project yet"](#2-from-a-plain-language-idea-to-real-tickets)** — a product description in plain English, turned into a brief, an architecture, and real tickets.
 - **["I want to add this to a project of mine"](#1-adding-agentflow-to-your-project)** — most people with an existing codebase start here.
 - **["I'm an AI coding agent, and someone pointed me at this repo"](#3-if-youre-an-ai-agent)**
@@ -329,6 +330,24 @@ time — `plan status`'s `blocked by` column tells you which stories aren't safe
 
 ---
 
+## 2½. Let it run on its own: the autopilot
+
+Everything above can run without anyone typing commands:
+
+```bash
+agentflow init ... --with-autopilot --autopilot-level merge   # or: agentflow new "<idea>" --dir app ...
+agentflow autopilot --watch
+```
+
+Each cycle **triages** new tickets (adds testable criteria, asks questions, splits big ones, or
+hands sensitive ones to a person), **picks** the next unblocked ticket by priority and sprint,
+has your **coding agent** (Claude Code, Codex, Cursor or Gemini CLI) build it on a branch,
+**checks it independently** (its own proof replay plus the full regression gate; failures go
+back to the agent for another try), and then opens a pull request (`assist`), merges and
+closes the ticket (`merge`), or also **releases** to staging and production with live checks
+and automatic rollback (`full`). Anything it can't finish goes to a person with the reasons.
+Full guide: [`docs/autopilot.md`](docs/autopilot.md).
+
 ## 3. If you're an AI agent
 
 If the project was set up with `agentflow init`, read its `AGENTS.md` first: it's the complete
@@ -399,6 +418,10 @@ through the interface. Full reference: [`docs/tracker-adapters.md`](docs/tracker
 | [`src/trackers/`](src/trackers/) | The tracker adapter interface + GitHub/Jira/Linear/Azure DevOps implementations. |
 | [`src/proof/`](src/proof/) | The Playwright-based proof runner ([`runner.ts`](src/proof/runner.ts)), evidence bundler ([`evidence.ts`](src/proof/evidence.ts)), and local verifier ([`verify.ts`](src/proof/verify.ts)). |
 | [`src/gate/`](src/gate/) | `agentflow gate` (project checks + regression replay, [`gate.ts`](src/gate/gate.ts)), the code fingerprint ([`git.ts`](src/gate/git.ts)), and every rule `ticket resolve` enforces ([`resolve.ts`](src/gate/resolve.ts)). |
+| [`src/triage/`](src/triage/) | `agentflow triage`: Claude's decision per ticket and how it's written onto the tracker. |
+| [`src/autopilot/`](src/autopilot/) | The queue ([`queue.ts`](src/autopilot/queue.ts)), the coding-agent runner and prompt ([`agent.ts`](src/autopilot/agent.ts)), git/PR handling ([`repo.ts`](src/autopilot/repo.ts)), and the per-ticket loop ([`run.ts`](src/autopilot/run.ts)). |
+| [`src/deploy/`](src/deploy/) | `agentflow deploy` / `release`: deploy, replay specs on the live app, roll back. |
+| [`src/new/`](src/new/) | `agentflow new`: idea to a ready-to-build repository with a foundation story first. |
 | [`src/idea/`](src/idea/) | `agentflow idea`: one structured-output Claude call that writes the brief, architecture, ADRs and plan ([`generate.ts`](src/idea/generate.ts)), and the file writer that never overwrites a hand-written brief ([`write.ts`](src/idea/write.ts)). |
 | [`src/plan/`](src/plan/) | The idea-to-tickets pipeline: the Epic/Feature/Story schema ([`schema.ts`](src/plan/schema.ts)), the resumable checkpoint ([`state.ts`](src/plan/state.ts)), the seed engine ([`seed.ts`](src/plan/seed.ts)), and the resume/progress report ([`status.ts`](src/plan/status.ts)). |
 | [`src/init/scaffold.ts`](src/init/scaffold.ts) | The pure template-filler behind `agentflow init` — no project-scanning, just substitutes the flags you pass into the files in [`templates/`](templates/). |
@@ -479,6 +502,19 @@ Getting-started walkthrough: [`docs/getting-started.md`](docs/getting-started.md
 - **No auto-detection of your project's app URL / boot command / tracker** — see the note under
   "How it works under the hood" above. If you want this, it's a reasonable thing to add to
   [`src/init/scaffold.ts`](src/init/scaffold.ts) — contributions welcome.
+
+- **The autopilot is only as good as its coding agent and its checks.** It never merges work
+  that failed a check it ran itself, but it can't catch what no spec or test covers; a new
+  project starts with little coverage, and it grows with every ticket. Keep `assist` (pull
+  requests a person merges) until you trust the suite.
+- **The coding-agent presets** (`claude`, `codex`, `cursor`, `gemini`) follow each tool's
+  documented headless mode, but only the general mechanism was tested here (with a scripted
+  stand-in), not each tool's current release. Check the command against the version you run.
+- **Not tested against live services here:** triage and `agentflow new` against the real
+  Anthropic API, the autopilot against a real tracker and GitHub pull requests, the GitHub
+  Actions workflows, sprint and priority fields on Jira/Linear/Azure DevOps (Jira's sprint
+  field id varies: set `trackerConfig.sprintField` if yours isn't `customfield_10020`), and
+  deploys to a real host.
 
 ## License
 

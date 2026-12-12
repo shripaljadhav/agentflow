@@ -8,7 +8,7 @@ import { runAcceptance } from "../proof/runner.js";
 import { verifySession } from "../proof/verify.js";
 import { codeState, type CodeState } from "./git.js";
 import { bootDevStack, isReachable, type RunningStack } from "./devstack.js";
-import { loadSuite } from "./regression.js";
+import { loadSuite, type SuiteEntry } from "./regression.js";
 
 export interface CheckResult {
   name: string;
@@ -104,59 +104,16 @@ export async function runGate(opts: GateOptions): Promise<GateResult> {
   const suite = loadSuite(root, config.evidenceDir ?? "docs/evidence");
   for (const b of suite.broken) problems.push(`Can't read regression spec ${b.specPath}: ${b.error}`);
   if (!opts.skipRegression && suite.active.length) {
-    const baseUrl = opts.baseUrl ?? (config.appUrl ? withScheme(config.appUrl) : undefined);
-    const probe = baseUrl ?? suite.active[0].spec.baseUrl;
-    let stack: RunningStack | undefined;
-    try {
-      if (!(await isReachable(probe))) {
-        if (opts.boot !== false && config.devStackCommand) {
-          log(`▶ Starting the app: ${config.devStackCommand} (waiting for ${probe})`);
-          stack = await bootDevStack(config.devStackCommand, probe, root, path.join(gateDir, "dev-stack.log"), config.gate?.bootTimeoutSeconds ?? 120);
-        } else {
-          problems.push(`The app isn't reachable at ${probe}. Start it (or set "devStackCommand" in agentflow.config.json so the gate can), then run the gate again.`);
-        }
-      }
-      if (!problems.length) {
-        const retries = config.gate?.retries ?? 1;
-        for (const entry of suite.active) {
-          log(`▶ ${entry.specPath}`);
-          let attempts = 0;
-          let session;
-          let firstFailed = false;
-          do {
-            attempts++;
-            session = await runAcceptance(entry.spec, {
-              outDir: sessionsDir(root),
-              headless: opts.headless ?? true,
-              platforms: config.platforms,
-              baseUrl,
-              provenance: { specPath: entry.specPath, ...state },
-            });
-            const verdict = await verifySession(session);
-            if (session.passed && verdict.verified) break;
-            if (attempts === 1) firstFailed = true;
-          } while (attempts <= retries);
-          const verdict = await verifySession(session);
-          const passed = session.passed && verdict.verified;
-          regression.push({
-            specPath: entry.specPath,
-            specHash: entry.specHash,
-            name: entry.spec.name,
-            passed,
-            sessionId: session.sessionId,
-            attempts,
-            ...(passed && firstFailed ? { flaky: true } : {}),
-            failures: passed ? [] : verdict.reasons,
-          });
-          log(`${passed ? (firstFailed ? "PASS (flaky: failed first, passed on retry)" : "PASS") : "FAIL"} ${entry.spec.name}` +
-            (passed ? "" : `\n    ${verdict.reasons.slice(0, 3).join("\n    ")}`));
-        }
-      }
-    } catch (err) {
-      problems.push((err as Error).message);
-    } finally {
-      await stack?.stop();
-    }
+    const replay = await replaySuite(root, config, suite.active, {
+      baseUrl: opts.baseUrl ?? (config.appUrl ? withScheme(config.appUrl) : undefined),
+      boot: opts.boot !== false,
+      headless: opts.headless,
+      provenance: state,
+      logDir: gateDir,
+      log,
+    });
+    regression.push(...replay.regression);
+    problems.push(...replay.problems);
   }
 
   if (!opts.skipChecks && !opts.skipRegression && !config.checks?.length && !suite.active.length) {
@@ -179,7 +136,92 @@ export async function runGate(opts: GateOptions): Promise<GateResult> {
   return result;
 }
 
-function withScheme(url: string): string {
+export interface ReplayOptions {
+  /** Where the app runs; overrides every spec's baseUrl. */
+  baseUrl?: string;
+  /** Start devStackCommand when the app isn't reachable. */
+  boot?: boolean;
+  headless?: boolean;
+  provenance?: CodeState;
+  /** Where to keep the dev stack's log. */
+  logDir: string;
+  log?: (line: string) => void;
+}
+
+/**
+ * Replays acceptance specs against a running app (starting it first if asked
+ * and possible), retrying a failure once and flagging a pass-on-retry as flaky.
+ */
+export async function replaySuite(
+  root: string,
+  config: AgentFlowConfig,
+  specs: SuiteEntry[],
+  opts: ReplayOptions,
+): Promise<{ regression: RegressionResult[]; problems: string[] }> {
+  const log = opts.log ?? (() => undefined);
+  const regression: RegressionResult[] = [];
+  const problems: string[] = [];
+  if (!specs.length) return { regression, problems };
+  const probe = opts.baseUrl ?? specs[0].spec.baseUrl;
+  let stack: RunningStack | undefined;
+  try {
+    if (!(await isReachable(probe))) {
+      if (opts.boot && config.devStackCommand) {
+        log(`▶ Starting the app: ${config.devStackCommand} (waiting for ${probe})`);
+        stack = await bootDevStack(config.devStackCommand, probe, root, path.join(opts.logDir, "dev-stack.log"), config.gate?.bootTimeoutSeconds ?? 120);
+      } else {
+        problems.push(
+          opts.boot
+            ? `The app isn't reachable at ${probe}. Start it (or set "devStackCommand" in agentflow.config.json so the gate can), then run the gate again.`
+            : `Nothing is answering at ${probe}.`,
+        );
+        return { regression, problems };
+      }
+    }
+    const retries = config.gate?.retries ?? 1;
+    for (const entry of specs) {
+      log(`▶ ${entry.specPath}`);
+      let attempts = 0;
+      let firstFailed = false;
+      let session;
+      let verdict;
+      for (;;) {
+        attempts++;
+        session = await runAcceptance(entry.spec, {
+          outDir: sessionsDir(root),
+          headless: opts.headless ?? true,
+          platforms: config.platforms,
+          baseUrl: opts.baseUrl,
+          provenance: { specPath: entry.specPath, ...opts.provenance },
+        });
+        verdict = await verifySession(session);
+        if (session.passed && verdict.verified) break;
+        if (attempts === 1) firstFailed = true;
+        if (attempts > retries) break;
+      }
+      const passed = session.passed && verdict.verified;
+      regression.push({
+        specPath: entry.specPath,
+        specHash: entry.specHash,
+        name: entry.spec.name,
+        passed,
+        sessionId: session.sessionId,
+        attempts,
+        ...(passed && firstFailed ? { flaky: true } : {}),
+        failures: passed ? [] : verdict.reasons,
+      });
+      log(`${passed ? (firstFailed ? "PASS (flaky: failed first, passed on retry)" : "PASS") : "FAIL"} ${entry.spec.name}` +
+        (passed ? "" : `\n    ${verdict.reasons.slice(0, 3).join("\n    ")}`));
+    }
+  } catch (err) {
+    problems.push((err as Error).message);
+  } finally {
+    await stack?.stop();
+  }
+  return { regression, problems };
+}
+
+export function withScheme(url: string): string {
   if (/^https?:\/\//.test(url)) return url;
   if (/^\d+$/.test(url)) return `http://127.0.0.1:${url}`;
   return `http://${url}`;

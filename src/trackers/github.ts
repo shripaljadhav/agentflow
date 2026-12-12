@@ -81,7 +81,7 @@ export class GitHubAdapter implements TrackerAdapter {
       "view",
       id,
       "--json",
-      "number,title,body,labels,state,assignees,url",
+      "number,title,body,labels,state,assignees,url,milestone",
     ]);
     const data = JSON.parse(json);
     return {
@@ -92,6 +92,7 @@ export class GitHubAdapter implements TrackerAdapter {
       labels: (data.labels ?? []).map((l: { name: string }) => l.name),
       state: data.state,
       assignee: data.assignees?.[0]?.login,
+      iteration: data.milestone?.title || undefined,
     };
   }
 
@@ -110,11 +111,21 @@ export class GitHubAdapter implements TrackerAdapter {
     return data.map((d) => ({ id: String(d.number), url: d.url }));
   }
 
-  async addLabel(id: string, label: TriageLabel): Promise<void> {
-    await this.gh(["issue", "edit", id, "--add-label", label]);
+  async addLabel(id: string, label: string): Promise<void> {
+    try {
+      await this.gh(["issue", "edit", id, "--add-label", label]);
+    } catch {
+      // The label doesn't exist on the repo yet: create it, then try again.
+      await this.gh(["label", "create", label]).catch(() => undefined);
+      await this.gh(["issue", "edit", id, "--add-label", label]);
+    }
   }
 
-  async removeLabel(id: string, label: TriageLabel): Promise<void> {
+  async updateDescription(id: string, body: string): Promise<void> {
+    await this.gh(["issue", "edit", id, "--body", body]);
+  }
+
+  async removeLabel(id: string, label: string): Promise<void> {
     await this.gh(["issue", "edit", id, "--remove-label", label]);
   }
 

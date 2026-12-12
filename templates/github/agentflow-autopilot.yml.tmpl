@@ -1,0 +1,65 @@
+name: AgentFlow — autopilot
+
+# Works the tracker on its own: triages new tickets (needs-triage), then takes
+# ready tickets one at a time: implements, proves on every platform, runs the
+# full regression gate, and opens a pull request, merges, or releases,
+# depending on "autopilot.level" in agentflow.config.json. Only one run works
+# on the repository at a time. See docs/runbooks/autopilot.md.
+on:
+  issues:
+    types: [labeled]
+  schedule:
+    - cron: "17 * * * *" # hourly, for trackers other than GitHub Issues and anything missed
+  workflow_dispatch:
+
+concurrency:
+  group: agentflow-autopilot
+  cancel-in-progress: false
+
+jobs:
+  autopilot:
+    if: github.event_name != 'issues' || github.event.label.name == 'needs-triage' || github.event.label.name == 'ready-for-agent'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          ref: {{BASE_BRANCH}}
+          # A token other than GITHUB_TOKEN, so the pull requests it opens
+          # trigger the gate workflow (GitHub doesn't run workflows for
+          # events made with GITHUB_TOKEN).
+          token: ${{ secrets.AGENTFLOW_TOKEN || github.token }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # Install your project's own dependencies here (npm ci, pip install, ...)
+      # so the agent, the checks and the dev stack can run.
+
+      - name: Install AgentFlow, the coding agent and browsers
+        run: |
+          npm install -g git+https://github.com/shripaljadhav/agentflow.git @anthropic-ai/claude-code
+          npx -y playwright install --with-deps chromium
+
+      - name: Run the autopilot
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GH_TOKEN: ${{ secrets.AGENTFLOW_TOKEN || github.token }}
+        run: |
+          git config user.name "AgentFlow"
+          git config user.email "agentflow@users.noreply.github.com"
+          agentflow autopilot --headless true
+
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agentflow-autopilot
+          path: .agentflow-sessions/
+          retention-days: 14

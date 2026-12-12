@@ -3,7 +3,7 @@ import type { Platform } from "../proof/platforms.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { AgentFlowConfig, ProjectCheck } from "../config.js";
+import type { AgentFlowConfig, AgentPreset, AutopilotLevel, ProjectCheck } from "../config.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const TEMPLATES_ROOT = path.resolve(__dirname, "..", "..", "templates");
@@ -28,6 +28,10 @@ export interface InitOptions {
   platforms?: Platform[];
   /** Also write a GitHub Actions workflow that runs `agentflow gate` on every pull request. */
   withGateCi?: boolean;
+  /** Set up the autopilot: its config, runbook, and (GitHub) workflow and issue forms. */
+  withAutopilot?: boolean;
+  autopilotLevel?: AutopilotLevel;
+  agentPreset?: AgentPreset;
   /** AI coding tools to write a pointer file for, so each one loads AGENTS.md. */
   agents?: AgentTool[];
 }
@@ -165,6 +169,14 @@ export async function scaffoldProject(
   };
   const checks = detectChecks(opts.projectRoot);
   if (checks.length) config.checks = checks;
+  if (opts.withAutopilot) {
+    config.autopilot = {
+      level: opts.autopilotLevel ?? "assist",
+      agent: { preset: opts.agentPreset ?? "claude", timeoutMinutes: 60 },
+      maxAttempts: 2,
+      humanReviewPaths: ["**/auth/**", "**/payments/**", "**/migrations/**", ".github/**"],
+    };
+  }
   await writeIfAbsent(
     path.join(opts.projectRoot, "agentflow.config.json"),
     JSON.stringify(config, null, 2) + "\n",
@@ -174,7 +186,22 @@ export async function scaffoldProject(
 
   await mkdir(path.join(opts.projectRoot, evidenceDir), { recursive: true });
 
-  if (opts.withGateCi || opts.withAutoTrigger) {
+  if (opts.withAutopilot) {
+    const runbook = render(readFileSync(path.join(TEMPLATES_ROOT, "docs", "runbooks", "autopilot.md.tmpl"), "utf-8"), vars);
+    await writeIfAbsent(path.join(opts.projectRoot, "docs", "runbooks", "autopilot.md"), runbook, created, skipped);
+    if (opts.tracker === "github") {
+      const wf = render(readFileSync(path.join(TEMPLATES_ROOT, "github", "agentflow-autopilot.yml.tmpl"), "utf-8"), vars);
+      await writeIfAbsent(path.join(opts.projectRoot, ".github", "workflows", "agentflow-autopilot.yml"), wf, created, skipped);
+      for (const form of ["bug.yml", "feature.yml"]) {
+        const body = readFileSync(path.join(TEMPLATES_ROOT, "github", "ISSUE_TEMPLATE", `${form}.tmpl`), "utf-8");
+        await writeIfAbsent(path.join(opts.projectRoot, ".github", "ISSUE_TEMPLATE", form), body, created, skipped);
+      }
+    } else {
+      notes.push(`The autopilot's ready-made workflow is for GitHub Actions. With ${opts.tracker}, run "agentflow autopilot --watch" on a server or on a schedule in your CI (see docs/runbooks/autopilot.md), and have new tickets labelled needs-triage.`);
+    }
+  }
+
+  if (opts.withGateCi || opts.withAutoTrigger || (opts.withAutopilot && opts.tracker === "github")) {
     const gateWorkflow = render(readFileSync(path.join(TEMPLATES_ROOT, "github", "agentflow-gate.yml.tmpl"), "utf-8"), vars);
     await writeIfAbsent(path.join(opts.projectRoot, ".github", "workflows", "agentflow-gate.yml"), gateWorkflow, created, skipped);
   }

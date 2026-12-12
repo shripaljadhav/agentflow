@@ -120,6 +120,9 @@ Shows that nothing else broke. In order:
 | `--no-boot` | Never start the dev stack |
 | `--checks-only`, `--regression-only` | Partial runs for debugging; they never count as a pass |
 
+A spec marked `smoke: true` is safe to replay against production (read-only, or test data
+only); `agentflow deploy` runs only those on production. See [autopilot.md](autopilot.md#releasing-agentflow-deploy-agentflow-release).
+
 A spec for behaviour that was changed on purpose can leave the suite with
 `retired: "<reason>"`. Retired specs are listed in every gate result, so they stay visible.
 

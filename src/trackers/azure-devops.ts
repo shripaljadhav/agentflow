@@ -104,6 +104,8 @@ export class AzureDevOpsAdapter implements TrackerAdapter {
       state: fields["System.State"],
       assignee: fields["System.AssignedTo"]?.displayName,
       type: fields["System.WorkItemType"],
+      iteration: fields["System.IterationPath"],
+      priority: fields["Microsoft.VSTS.Common.Priority"] ?? undefined,
     };
   }
 
@@ -125,14 +127,20 @@ export class AzureDevOpsAdapter implements TrackerAdapter {
     return (await this.getTicket(id)).labels;
   }
 
-  async addLabel(id: string, label: TriageLabel): Promise<void> {
+  async addLabel(id: string, label: string): Promise<void> {
     const tags = await this.currentTags(id);
     if (!tags.includes(label)) await this.setTags(id, [...tags, label]);
   }
 
-  async removeLabel(id: string, label: TriageLabel): Promise<void> {
+  async removeLabel(id: string, label: string): Promise<void> {
     const tags = await this.currentTags(id);
     await this.setTags(id, tags.filter((t) => t !== label));
+  }
+
+  async updateDescription(id: string, body: string): Promise<void> {
+    // The description field is HTML: keep markup that's already there and turn
+    // the Markdown's line breaks into <br> so it doesn't collapse into one line.
+    await this.az(["boards", "work-item", "update", "--id", id, "--description", body.replace(/\n/g, "<br>"), "-o", "none"]);
   }
 
   async addComment(id: string, body: string): Promise<void> {
