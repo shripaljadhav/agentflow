@@ -44,8 +44,11 @@ jobs:
 
       - name: Install AgentFlow, the coding agent and browsers
         run: |
-          npm install -g git+https://github.com/shripaljadhav/agentflow.git @anthropic-ai/claude-code
-          npx -y playwright install --with-deps chromium
+          git clone --depth 1 https://github.com/shripaljadhav/agentflow.git "$RUNNER_TEMP/agentflow"
+          # npm ci (not "npm install -g git+..."): installs the dev tools the build needs, then links the command.
+          (cd "$RUNNER_TEMP/agentflow" && npm ci --no-audit --no-fund && npm link)
+          npm install -g --no-audit --no-fund @anthropic-ai/claude-code
+          (cd "$RUNNER_TEMP/agentflow" && npx playwright install --with-deps chromium)
 
       - name: Run the autopilot
         env:
