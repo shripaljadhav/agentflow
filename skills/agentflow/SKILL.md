@@ -24,23 +24,29 @@ Check for `agentflow.config.json` at the project root.
 ## 1. A brand-new idea instead of an existing project?
 
 If the person describes a product in plain language ("build me an app that...") rather than
-pointing at existing code, this is the path — but be honest with yourself and with them about
-what's actually automated here: **writing the brief, the architecture, and each story's
-acceptance criteria still takes your real judgement, every time.** Nothing in AgentFlow
-generates a correct product from one sentence. What it gives you is a durable, resumable
-structure for that work once it's written, so a crashed session or an expired token never
-means starting the breakdown over, and no ticket silently gets created twice.
+pointing at existing code, this is the path. Don't run a question-and-answer planning session:
+the person wants to hand over the idea and have the rest done. Fill the gaps with sensible,
+conventional choices, and write every choice down as an assumption they can review.
 
 1. Run `agentflow init` (below) first if the project doesn't exist yet.
-2. Have a real conversation with the person — don't skip this — to fill in
-   `docs/product-brief.md` (what, who, why, explicit non-goals) and `docs/architecture.md`
-   (the moving parts, key decisions recorded as ADRs in `docs/adr/`).
-3. Break it into a plan file: Epics → Features → Stories, following the shape in
-   `examples/plan.example.yaml` in the AgentFlow repo. Every story needs real
-   `acceptanceCriteria` as `Given/when/then` — a story without them can't be
-   `ready-for-agent`. Use `dependsOn` for real ordering constraints. Start small: enough to
-   get the product's spine working end to end, not a complete up-front specification.
-4. Seed it into real tickets:
+2. Write all of it yourself, from the idea as given:
+   - `docs/product-brief.md`: what, who, why, explicit non-goals, plus an "Assumptions made"
+     list and an "Open questions for a human" list.
+   - `docs/architecture.md`: the moving parts, stack and data model, with each key decision
+     recorded as an ADR in `docs/adr/`.
+   - `docs/plan/<name>.yaml`: Epics → Features → Stories, following the shape in
+     `examples/plan.example.yaml` in the AgentFlow repo. Every story needs real
+     `acceptanceCriteria` as `Given/when/then`. A story without them can't be
+     `ready-for-agent`. Use `dependsOn` only for real ordering constraints. Set
+     `readyForAgent: false` on any story that depends on an open question. Start small:
+     enough to get the product's spine working end to end, not a complete specification.
+
+   If you can't write files yourself but `ANTHROPIC_API_KEY` or an `ant auth login` profile
+   is available, `agentflow idea "<the idea>" --no-seed` produces the same files.
+3. Show the person the epic/story outline, the assumptions and the open questions, and ask
+   once: "Create these N tickets?" Creating tickets is visible to others on the tracker, so
+   don't skip this question unless they already told you to go ahead without asking.
+4. On yes, seed it into real tickets:
    ```bash
    agentflow plan seed docs/plan/<name>.yaml
    ```
@@ -147,6 +153,5 @@ have been part of a vertical ticket instead.
 - Never authenticate a tracker on the user's behalf (e.g. run an interactive `az login`,
   `gh auth login`, or mint a Jira/Linear API key) — tracker credentials are the user's to set
   up; if a command fails on missing auth, say so and stop rather than working around it.
-- Never claim a one-sentence idea was turned into a correct product brief, architecture, or
-  plan without a real planning conversation — say plainly that this step still needs human
-  judgement, every time, no matter how detailed the person's original description was.
+- Never present a plan written from a short idea as settled. Every gap you filled is an
+  assumption: list them, and ask before creating the tickets.

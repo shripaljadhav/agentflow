@@ -1,36 +1,40 @@
 # From a plain-language idea to real tickets
 
 This is the workflow for starting {{PROJECT_NAME}} from a plain-language description instead
-of an existing codebase. Be clear about what's automated here and what isn't: **writing the
-brief, the architecture, and each story's acceptance criteria still takes real judgement from
-whoever (human or agent) is doing the planning.** What AgentFlow adds is a durable, resumable
-structure for that work once it's written — so a crashed session or an expired auth token never
-means starting the breakdown over, and no ticket silently gets created twice.
+of an existing codebase. You describe the idea; AgentFlow writes the brief, the architecture and
+the plan, then creates the tickets once you've checked them.
 
-## 1. Write the product brief
+## 1. Describe the idea
 
-Fill in [`docs/product-brief.md`](product-brief.md): what it is, who it's for, why it needs to
-exist, what's explicitly out of scope. This should come out of a real conversation with
-whoever has the idea — don't generate it from one sentence and move on.
+```bash
+agentflow idea "one or two sentences about what you want built"
+# or, for a longer description:
+agentflow idea --file idea.md
+```
 
-## 2. Write the architecture
+This needs Anthropic credentials (`ant auth login`, or `ANTHROPIC_API_KEY`). It writes:
 
-Fill in [`docs/architecture.md`](architecture.md): the system's moving parts and how they talk
-to each other, and a real ADR in [`docs/adr/`](adr/) for each actual decision (which stack, how
-data is stored, how auth works, etc.) — copy [`docs/adr/0000-template.md`](adr/0000-template.md)
-for each one.
+- [`docs/product-brief.md`](product-brief.md): what it is, who it's for, why, what's out of
+  scope, plus the **assumptions** Claude made and the **open questions** it left for you.
+- [`docs/architecture.md`](architecture.md): the moving parts, stack and data model, linking
+  to an ADR in [`docs/adr/`](adr/) for each key decision.
+- `docs/plan/<name>.yaml`: Epics → Features → Stories, each story with `Given/when/then`
+  acceptance criteria and `dependsOn` for real ordering constraints. Stories that depend on
+  an open question aren't marked `ready-for-agent`.
 
-## 3. Break it into a plan file
+## 2. Check the assumptions
 
-Write a YAML file following [`examples/plan.example.yaml`](https://github.com/shripaljadhav/agentflow/blob/main/examples/plan.example.yaml)'s
-shape: Epics (map these onto real pieces of the architecture), each with Features, each with
-Stories. Every story needs real `acceptanceCriteria` written as `Given/when/then` — a story
-without them can never be `ready-for-agent`, by design. Use `dependsOn` to record real ordering
-constraints (you can't test sign-in before sign-up exists, etc.).
+The command prints the plan outline with the assumptions and open questions, then asks
+`Create these N tickets? [y/N]`. A short idea leaves a lot open, and every gap was filled with a
+guess. If one is wrong, answer `n`, edit the brief, architecture or plan file, then seed it
+yourself (step 4). To regenerate from a reworded idea, run `agentflow idea --force "..."`.
 
-Keep the first pass small — a handful of epics, enough stories to get the product's spine
-working end to end — rather than trying to fully specify everything up front. It's normal, and
-expected, to write a second plan file later for the next slice once the first one is underway.
+## 3. Writing the plan by hand instead
+
+You can skip `agentflow idea` entirely: fill in the brief and architecture yourself, then write
+a plan file following [`examples/plan.example.yaml`](https://github.com/shripaljadhav/agentflow/blob/main/examples/plan.example.yaml)'s
+shape. Keep the first pass small, enough stories to get the product's spine working end to end.
+It's normal to write a second plan file later for the next slice.
 
 ## 4. Seed it into real tickets
 
@@ -38,7 +42,7 @@ expected, to write a second plan file later for the next slice once the first on
 agentflow plan seed docs/plan/<name>.yaml
 ```
 
-This creates every epic, feature, and story as a real ticket on {{TRACKER_LABEL}}, in the
+`agentflow idea` runs this for you when you answer `y`. This creates every epic, feature, and story as a real ticket on {{TRACKER_LABEL}}, in the
 right hierarchy, with dependency links where you specified them, and `ready-for-agent` applied
 to every story that's fully specified. **This is safe to interrupt and re-run.** If the process
 dies, the token expires, or you just stop partway through a 50-ticket plan — running the exact

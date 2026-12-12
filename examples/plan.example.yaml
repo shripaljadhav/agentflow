@@ -1,4 +1,5 @@
-# Example plan for `agentflow plan seed`. Copy this, replace it with your
+# Example plan for `agentflow plan seed`. `agentflow idea` generates one of
+# these from a plain-language idea; to write one by hand, copy this, replace it with your
 # own Epic -> Feature -> Story breakdown, and run:
 #
 #   agentflow plan seed your-plan.yaml
@@ -9,10 +10,8 @@
 
 product: "Example Product"
 summary: >
-  A one-paragraph description of what's being built and for whom. This is
-  prose written by a human (or an agent, with a human reviewing it) during
-  the planning conversation — AgentFlow does not generate this from a single
-  sentence on its own.
+  A one-paragraph description of what's being built and for whom.
+  `agentflow idea "<your idea>"` writes a whole plan like this for you.
 
 epics:
   - id: E1
