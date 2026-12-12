@@ -103,6 +103,7 @@ export class AzureDevOpsAdapter implements TrackerAdapter {
         .filter(Boolean),
       state: fields["System.State"],
       assignee: fields["System.AssignedTo"]?.displayName,
+      type: fields["System.WorkItemType"],
     };
   }
 

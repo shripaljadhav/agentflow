@@ -2,7 +2,7 @@
 import { Command } from "commander";
 import path from "node:path";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
-import { scaffoldProject, parseAgentTools, AGENT_TOOLS } from "./init/scaffold.js";
+import { scaffoldProject, detectChecks, parseAgentTools, AGENT_TOOLS } from "./init/scaffold.js";
 import { loadConfig, sessionsDir, configPath, type AgentFlowConfig } from "./config.js";
 import { buildTracker } from "./trackers/registry.js";
 import type { TrackerAdapter } from "./trackers/types.js";
@@ -20,6 +20,10 @@ import { seedPlan, describeSeedResult } from "./plan/seed.js";
 import { planStatus, renderPlanStatus } from "./plan/status.js";
 import { statePathFor } from "./plan/state.js";
 import yaml from "js-yaml";
+import { codeState, isAncestor } from "./gate/git.js";
+import { runGate, listGates, renderGate } from "./gate/gate.js";
+import { loadSuite } from "./gate/regression.js";
+import { assessResolve, isBug } from "./gate/resolve.js";
 
 const program = new Command();
 program.name("agentflow").description("Ticket-driven, evidence-gated AI agent development loop.");
@@ -62,6 +66,7 @@ program
   .option("--dev-stack-command <cmd>", "One command that boots the whole dev stack")
   .option("--tracker-config <json>", "Tracker-specific config as a JSON object string", "{}")
   .option("--with-auto-trigger", "Also scaffold a GitHub Actions workflow that auto-picks-up issues labeled ready-for-agent (GitHub tracker only)", false)
+  .option("--with-gate-ci", "Also scaffold a GitHub Actions workflow that runs `agentflow gate` on every pull request", false)
   .option("--base-branch <branch>", "Branch the auto-trigger workflow checks out and opens PRs against", "main")
   .option("--platforms <list>", `Comma-separated platforms the product supports: ${WEB_PLATFORMS.join(", ")}`)
   .option("--agents <list>", `AI tools to write an instructions file for, so each loads AGENTS.md: ${Object.keys(AGENT_TOOLS).join(", ")}, or all`)
@@ -77,6 +82,7 @@ program
       appUrl: opts.appUrl,
       devStackCommand: opts.devStackCommand,
       withAutoTrigger: opts.withAutoTrigger,
+      withGateCi: opts.withGateCi,
       baseBranch: opts.baseBranch,
       platforms,
       agents,
@@ -88,6 +94,12 @@ program
       for (const f of skipped) console.log(`  = ${path.relative(process.cwd(), f)}`);
     }
     for (const n of notes) console.log(`\nNote: ${n}`);
+    const checks = detectChecks(process.cwd());
+    console.log(
+      checks.length
+        ? `\nThe gate will run these existing checks: ${checks.map((c) => c.run).join(", ")} (edit "checks" in agentflow.config.json).`
+        : `\nNo test commands found. Add yours to "checks" in agentflow.config.json so "agentflow gate" runs them.`,
+    );
     console.log(`\nNext: fill in trackerConfig in agentflow.config.json, then run "agentflow ticket list --label ready-for-agent".`);
   });
 
@@ -193,42 +205,34 @@ ticket
 
 ticket
   .command("resolve <id>")
-  .description("Mark a ticket done — only allowed with verified passing proof on every platform it affects")
+  .description("Mark a ticket done: only with verified proof on every platform, a passing gate, and for bugs, a failing run from before the fix")
   .requiredOption("--session <sessionIds...>", "Verified, passing proof session(s) to resolve against; give several if each platform was proven in its own run")
+  .option("--before <sessionId>", "For bugs: the session recorded before the fix, running the same spec, which failed")
   .action(async (id, opts) => {
     const config = loadConfig();
     const tracker = await requireTracker(config);
+    const root = process.cwd();
+    const ticket = await tracker.getTicket(id);
 
-    const proven = new Set<Platform>();
-    for (const sessionId of opts.session as string[]) {
-      const session = await readSession(sessionId);
-      const verdict = await verifySession(session);
-      if (!session.passed || !verdict.verified) {
-        console.error(
-          `Refusing to resolve ${id}: session ${sessionId} is not a verified pass.\n` +
-            (verdict.reasons.length ? ` - ${verdict.reasons.join("\n - ")}` : ""),
-        );
-        process.exitCode = 1;
-        return;
-      }
-      for (const p of verdict.provenPlatforms) proven.add(p);
-    }
-
-    const { platforms: required, source } = requiredPlatforms((await tracker.getTicket(id)).description ?? "", config.platforms);
-    const missing = required.filter((p) => !proven.has(p));
-    if (missing.length) {
-      console.error(
-        `Refusing to resolve ${id}: no verified proof yet on ${missing.join(", ")}.\n` +
-          ` Required: ${required.join(", ")} (${source}).\n` +
-          ` Proven:   ${[...proven].join(", ") || "none"}.\n` +
-          ` Add targets for the missing platforms to the acceptance spec and run "agentflow proof run" again.`,
-      );
+    const decision = await assessResolve({
+      ticket,
+      config,
+      sessions: await Promise.all((opts.session as string[]).map(readSession)),
+      before: opts.before ? await readSession(opts.before) : undefined,
+      gates: listGates(root),
+      current: codeState(root),
+      isAncestor: (a, b) => isAncestor(root, a, b),
+    });
+    for (const n of decision.notes) console.error(`Note: ${n}`);
+    if (!decision.ok) {
+      console.error(`Refusing to resolve ${id}${isBug(ticket, config) ? " (bug)" : ""}:\n - ${decision.problems.join("\n - ")}`);
       process.exitCode = 1;
       return;
     }
 
+    await tracker.addComment(id, ["**AgentFlow: resolved with evidence**", "", ...decision.summary.map((l) => `- ${l}`), ...decision.notes.map((n) => `- Note: ${n}`)].join("\n"));
     await tracker.markResolved(id);
-    console.log(`Resolved ${id} on the strength of verified session(s) ${(opts.session as string[]).join(", ")}` + (required.length ? ` (proven on ${required.join(", ")}).` : "."));
+    console.log(`Resolved ${id}.\n - ${decision.summary.join("\n - ")}`);
   });
 
 ticket
@@ -259,6 +263,7 @@ proof
       outDir,
       headless: opts.headless !== "false",
       platforms: config.platforms,
+      provenance: { specPath: path.relative(process.cwd(), path.resolve(specPath)), ...codeState(process.cwd()) },
       onTarget: (t) => console.error(`${t.passed ? "PASS" : "FAIL"} ${t.name}${t.passed ? "" : `: ${t.error ?? t.steps.find((x) => !x.ok)?.error ?? "failed"}`}`),
     });
     console.log(JSON.stringify(session, null, 2));
@@ -290,6 +295,47 @@ proof
   });
 
 // ---------------------------------------------------------------- plan ----
+
+// ---------------------------------------------------------------- gate ----
+
+program
+  .command("gate")
+  .description("Check nothing else broke: run the project's checks and replay every earlier proof on every platform")
+  .option("--headless <bool>", "true|false", "true")
+  .option("--base-url <url>", "Where the app runs, overriding each spec's baseUrl (default: appUrl in agentflow.config.json)")
+  .option("--no-boot", "Don't start devStackCommand when the app isn't reachable")
+  .option("--checks-only", "Only run the project checks (a partial run never counts as a pass)")
+  .option("--regression-only", "Only replay the regression suite (a partial run never counts as a pass)")
+  .option("--list", "List the regression suite without running anything")
+  .action(async (opts) => {
+    const config = loadConfig();
+    const root = process.cwd();
+    if (opts.list) {
+      const suite = loadSuite(root, config.evidenceDir ?? "docs/evidence");
+      console.log(`Project checks (${config.checks?.length ?? 0}):`);
+      for (const c of config.checks ?? []) console.log(`  ${c.name}: ${c.run}`);
+      console.log(`Regression specs (${suite.active.length}):`);
+      for (const e of suite.active) console.log(`  ${e.specPath}  ${e.spec.name}`);
+      if (suite.retired.length) console.log(`Retired (${suite.retired.length}):`);
+      for (const r of suite.retired) console.log(`  ${r.specPath}: ${r.reason}`);
+      for (const b of suite.broken) console.log(`Unreadable: ${b.specPath}: ${b.error}`);
+      return;
+    }
+    const result = await runGate({
+      root,
+      config,
+      headless: opts.headless !== "false",
+      baseUrl: opts.baseUrl,
+      boot: opts.boot,
+      skipChecks: opts.regressionOnly,
+      skipRegression: opts.checksOnly,
+      log: (l) => console.error(l),
+    });
+    console.log("\n" + renderGate(result));
+    if (opts.checksOnly || opts.regressionOnly) console.log("(Partial run: it never counts as a passing gate for resolve.)");
+    console.log(`\nFull result: ${path.relative(root, path.join(result.gateDir, "gate.json"))}`);
+    process.exitCode = result.passed ? 0 : 1;
+  });
 
 const plan = program.command("plan").description("Turn a structured Epic/Feature/Story breakdown into real tickets, resumably");
 

@@ -24,7 +24,33 @@ export interface AgentFlowConfig {
    * to keep the old behaviour: one desktop proof is enough.
    */
   platforms?: Platform[];
+  /**
+   * The project's own checks, run by `agentflow gate` before anything can be
+   * resolved: unit tests, type checks, linters. Each must exit 0.
+   * e.g. [{ "name": "Unit tests", "run": "npm test" }]
+   */
+  checks?: ProjectCheck[];
+  /** Labels (or tracker item types) that mark a ticket as a bug. Default: bug, defect. */
+  bugLabels?: string[];
+  gate?: {
+    /** Require a passing `agentflow gate` on the current code to resolve a ticket. Default true. */
+    required?: boolean;
+    /** Times to re-run a failed regression spec before calling it a failure. Default 1. */
+    retries?: number;
+    /** Seconds to wait for the dev stack to come up when the gate boots it. Default 120. */
+    bootTimeoutSeconds?: number;
+  };
 }
+
+export interface ProjectCheck {
+  name: string;
+  /** Shell command, run from the project root. */
+  run: string;
+  /** Default 1200 (20 minutes). */
+  timeoutSeconds?: number;
+}
+
+export const DEFAULT_BUG_LABELS = ["bug", "defect"];
 
 const DEFAULT_CONFIG_FILENAME = "agentflow.config.json";
 
@@ -41,6 +67,14 @@ export function loadConfig(projectRoot = process.cwd()): AgentFlowConfig {
     throw new Error(`${DEFAULT_CONFIG_FILENAME} is missing the required "tracker" field.`);
   }
   if (parsed.platforms !== undefined) assertPlatforms(parsed.platforms, `${DEFAULT_CONFIG_FILENAME} "platforms"`);
+  if (parsed.checks !== undefined) {
+    if (!Array.isArray(parsed.checks)) throw new Error(`${DEFAULT_CONFIG_FILENAME} "checks" must be a list of { "name", "run" }.`);
+    for (const [i, c] of parsed.checks.entries()) {
+      if (!c || typeof c.name !== "string" || typeof c.run !== "string" || !c.run.trim()) {
+        throw new Error(`${DEFAULT_CONFIG_FILENAME} "checks[${i}]" needs a "name" and a "run" command.`);
+      }
+    }
+  }
   return {
     evidenceDir: "docs/evidence",
     ...parsed,

@@ -60,14 +60,21 @@ jobs:
                tablet, desktop, large screen) unless the issue has a
                "Prove on:" line. If any platform fails, fix the real bug and
                re-run — never weaken the spec or drop a platform to make it pass.
-            5. Run `agentflow ticket attach-evidence ${{ github.event.issue.number }} <sessionId>`.
+               If the issue is a bug, write the spec and run it BEFORE
+               changing any code: it must fail at the step that shows the
+               bug. Keep that session id and mention it in the PR.
+            5. Run `agentflow gate`. It runs the project's checks and replays
+               every earlier acceptance spec on every platform. If anything
+               that used to work now fails, fix your change; never edit or
+               retire an old spec to make the gate pass.
+            6. Run `agentflow ticket attach-evidence ${{ github.event.issue.number }} <sessionId>`.
                If it says platforms still need proof, add targets for them,
                run the proof again, and attach that session too.
-            6. Commit, push your branch, and open a pull request against
+            7. Commit, push your branch, and open a pull request against
                {{BASE_BRANCH}} whose description includes
                "Closes #${{ github.event.issue.number }}" and links the
                evidence session.
-            7. Do NOT run `agentflow ticket resolve` and do NOT merge the
+            8. Do NOT run `agentflow ticket resolve` and do NOT merge the
                pull request yourself. The issue closes automatically when a
                human merges the PR. Leave a comment on the issue summarising
                what you did, with a link to the PR.

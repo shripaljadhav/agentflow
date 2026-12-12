@@ -30,6 +30,8 @@ export interface Ticket extends TicketRef {
   labels: string[];
   state: string;
   assignee?: string;
+  /** The tracker's own item type when it has one, e.g. "Bug" in Jira or Azure DevOps. */
+  type?: string;
 }
 
 export type TicketKind = "epic" | "feature" | "story";

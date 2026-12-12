@@ -1,0 +1,44 @@
+name: AgentFlow — gate
+
+# Runs on every pull request: the project's own checks plus a replay of every
+# acceptance spec ever proven (the regression suite), on every platform. If an
+# earlier feature broke, this fails and the PR shouldn't merge. Make it a
+# required status check in branch protection so it can't be skipped.
+on:
+  pull_request:
+    branches: [{{BASE_BRANCH}}]
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # Install your project's own dependencies here (npm ci, pip install, ...)
+      # so the checks and the dev stack can run.
+
+      - name: Install AgentFlow
+        run: npm install -g git+https://github.com/shripaljadhav/agentflow.git
+
+      - name: Install Playwright browsers
+        # Add webkit and/or firefox here if your acceptance specs use them.
+        run: npx -y playwright install --with-deps chromium
+
+      - name: Run the gate
+        # Starts the app with devStackCommand from agentflow.config.json if it
+        # isn't already running, then stops it at the end.
+        run: agentflow gate --headless true
+
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agentflow-gate
+          path: .agentflow-sessions/
+          retention-days: 14

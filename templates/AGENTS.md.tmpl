@@ -117,15 +117,47 @@ agentflow ticket attach-evidence <ticket-id> <session-id>
 ticket, and posts a verdict comment naming the session id and which acceptance criteria it
 covered. It refuses to attach a session that failed or didn't verify.
 
-### 4. Then, and only then, resolve
+### 4. Prove nothing else broke
+
+```bash
+agentflow gate
+```
+
+The gate runs the project's own checks (`checks` in `agentflow.config.json`: tests, type
+checks, linters) and then replays **every acceptance spec ever proven** under
+`{{EVIDENCE_DIR}}/`, on every platform. Your ticket's spec is part of that suite from now on, so
+later changes can't silently break it either. If an earlier feature fails, fix your change, not
+the old spec.
+
+Only when a feature was changed **on purpose** (the ticket says so) may its old spec change: update
+it to the new behaviour, or add `retired: "<reason, naming the ticket>"` to it and explain that in
+your ticket comment. Never edit or retire a spec just because it fails.
+
+### 5. Then, and only then, resolve
 
 ```bash
 agentflow ticket resolve <ticket-id> --session <session-id>
 ```
 
 This only succeeds with a verified, passing proof session covering every platform the ticket
-affects. If the run failed, the
-ticket stays open — a failing run is information, not an obstacle to route around.
+affects **and** a passing gate on exactly the code being shipped. If a run failed, the ticket
+stays open: a failing run is information, not an obstacle to route around.
+
+### Bugs: show it failing first
+
+For a ticket labelled `bug` (or a tracker item of type Bug), write the acceptance spec that
+reproduces the bug and run it **before changing any code**. It must fail, at the step that shows
+the bug. Then fix the code, run the same spec unchanged, and pass both sessions to resolve:
+
+```bash
+agentflow proof run {{EVIDENCE_DIR}}/<ticket-id>-<slug>/acceptance.yaml   # before the fix: fails
+# ...fix the bug...
+agentflow proof run {{EVIDENCE_DIR}}/<ticket-id>-<slug>/acceptance.yaml   # after the fix: passes
+agentflow gate
+agentflow ticket resolve <ticket-id> --before <failing-session-id> --session <passing-session-id>
+```
+
+A test that never failed proves nothing about the bug.
 
 ### When a ticket has no browser surface
 

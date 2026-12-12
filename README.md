@@ -153,12 +153,35 @@ wrong element. Once it passes:
 ```bash
 agentflow proof verify <sessionId>                        # must print "verified": true
 agentflow ticket attach-evidence <ticket-id> <sessionId>  # attaches video+trace, posts a verdict comment
+agentflow gate                                            # checks nothing else broke (below)
 agentflow ticket resolve <ticket-id> --session <sessionId>
 ```
 
 That last command **physically refuses to run** unless the session you point it at passed and
-verified — this isn't a convention you have to remember, it's enforced in the code
-([`src/cli.ts`](src/cli.ts)'s `ticket resolve` command).
+verified, and the gate passed on the code you're shipping. This isn't a convention you have to
+remember; it's enforced in the code ([`src/gate/resolve.ts`](src/gate/resolve.ts)).
+
+### Making sure nothing else broke
+
+Every acceptance spec stays in `docs/evidence/` after its ticket is done, and together they form
+a **regression suite** that grows with the product. `agentflow gate` runs the project's own
+checks (tests, type checks, linters; `init` finds the ones you already have), then replays the
+whole suite on every platform, starting the app first if it isn't running. A ticket can only be
+resolved after a passing gate on exactly the code being shipped, and with its own spec in the
+suite so the feature stays protected from then on.
+
+```bash
+agentflow gate          # project checks + every spec ever proven, on every platform
+agentflow gate --list   # what's in the suite
+```
+
+Add `--with-gate-ci` to `init` to run the gate on every pull request in GitHub Actions; make it a
+required check so nothing merges past it.
+
+**Bugs have to fail first.** For a ticket labelled `bug`, run its spec before changing any code
+(it must fail), fix the bug, run the same spec again (it must pass), and resolve with both:
+`agentflow ticket resolve <id> --before <failing> --session <passing>`. A test that never failed
+proves nothing about the bug. Full rules: [`docs/proof-cli.md`](docs/proof-cli.md#agentflow-gate).
 
 ### Proving on every platform
 
@@ -375,6 +398,7 @@ through the interface. Full reference: [`docs/tracker-adapters.md`](docs/tracker
 | [`src/cli.ts`](src/cli.ts) | The `agentflow` CLI: `init`, `idea`, `plan …`, `ticket …`, `proof …`. |
 | [`src/trackers/`](src/trackers/) | The tracker adapter interface + GitHub/Jira/Linear/Azure DevOps implementations. |
 | [`src/proof/`](src/proof/) | The Playwright-based proof runner ([`runner.ts`](src/proof/runner.ts)), evidence bundler ([`evidence.ts`](src/proof/evidence.ts)), and local verifier ([`verify.ts`](src/proof/verify.ts)). |
+| [`src/gate/`](src/gate/) | `agentflow gate` (project checks + regression replay, [`gate.ts`](src/gate/gate.ts)), the code fingerprint ([`git.ts`](src/gate/git.ts)), and every rule `ticket resolve` enforces ([`resolve.ts`](src/gate/resolve.ts)). |
 | [`src/idea/`](src/idea/) | `agentflow idea`: one structured-output Claude call that writes the brief, architecture, ADRs and plan ([`generate.ts`](src/idea/generate.ts)), and the file writer that never overwrites a hand-written brief ([`write.ts`](src/idea/write.ts)). |
 | [`src/plan/`](src/plan/) | The idea-to-tickets pipeline: the Epic/Feature/Story schema ([`schema.ts`](src/plan/schema.ts)), the resumable checkpoint ([`state.ts`](src/plan/state.ts)), the seed engine ([`seed.ts`](src/plan/seed.ts)), and the resume/progress report ([`status.ts`](src/plan/status.ts)). |
 | [`src/init/scaffold.ts`](src/init/scaffold.ts) | The pure template-filler behind `agentflow init` — no project-scanning, just substitutes the flags you pass into the files in [`templates/`](templates/). |
@@ -382,8 +406,8 @@ through the interface. Full reference: [`docs/tracker-adapters.md`](docs/tracker
 | [`examples/acceptance.example.yaml`](examples/acceptance.example.yaml) | A starting point for writing your own acceptance specs. |
 | [`examples/plan.example.yaml`](examples/plan.example.yaml) | A starting point for writing your own Epic/Feature/Story plan. |
 
-**Important mechanical note:** `agentflow init` does not scan your project to guess the tracker,
-app URL, or boot command — those are only ever whatever you pass as flags (or whatever an agent
+**Important mechanical note:** apart from finding your existing test commands for the gate,
+`agentflow init` does not scan your project to guess the tracker, app URL, or boot command — those are only ever whatever you pass as flags (or whatever an agent
 following the skill infers from your `package.json`/`docker-compose.yml` before asking you).
 The templates it writes ([`templates/AGENTS.md.tmpl`](templates/AGENTS.md.tmpl) etc.) are the
 same generic rulebook for every project; only your domain-specific `CONTEXT.md` and `docs/adr/`

@@ -1,4 +1,5 @@
 import { mkdir, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { chromium, firefox, webkit, devices, type BrowserType, type Page } from "playwright";
 import type { AcceptanceSpec, Locator, Step } from "./schema.js";
@@ -43,6 +44,14 @@ export interface SessionResult {
   videoPath?: string;
   tracePath?: string;
   sessionDir: string;
+  /** The spec file this session ran, relative to the project root. */
+  specPath?: string;
+  /** Fingerprint of the spec's steps and targets: two sessions with the same hash ran the same test. */
+  specHash?: string;
+  /** Where the project's code stood when this ran. */
+  commit?: string;
+  codeFingerprint?: string;
+  dirty?: boolean;
 }
 
 export interface RunOptions {
@@ -53,6 +62,10 @@ export interface RunOptions {
   platforms?: Platform[];
   /** Called as each target finishes. */
   onTarget?: (t: TargetResult) => void;
+  /** Overrides the spec's baseUrl (e.g. the app runs on another port in CI). */
+  baseUrl?: string;
+  /** Recorded on the session so later checks can tie it to a spec and a version of the code. */
+  provenance?: Pick<SessionResult, "specPath" | "commit" | "codeFingerprint" | "dirty">;
 }
 
 const BROWSERS: Record<BrowserName, BrowserType> = { chromium, webkit, firefox };
@@ -101,7 +114,8 @@ function buildLocator(page: Page, locator: Locator) {
  * stops and is marked failed. A failure on one target doesn't stop the others,
  * so one run shows every platform that's broken.
  */
-export async function runAcceptance(spec: AcceptanceSpec, opts: RunOptions): Promise<SessionResult> {
+export async function runAcceptance(specIn: AcceptanceSpec, opts: RunOptions): Promise<SessionResult> {
+  const spec = opts.baseUrl ? { ...specIn, baseUrl: opts.baseUrl } : specIn;
   const targets = targetsFor(spec.targets, opts.platforms);
   const sessionId = new Date().toISOString().replace(/[:.]/g, "-") + "-" + Math.random().toString(36).slice(2, 8);
   const sessionDir = path.join(opts.outDir, sessionId);
@@ -124,6 +138,8 @@ export async function runAcceptance(spec: AcceptanceSpec, opts: RunOptions): Pro
     passed: results.every((r) => r.passed),
     targets: results,
     sessionDir,
+    specHash: specHash(specIn),
+    ...opts.provenance,
   };
 
   await writeFile(path.join(sessionDir, "verdict.json"), JSON.stringify(session, null, 2));
@@ -190,6 +206,24 @@ async function runTarget(spec: AcceptanceSpec, target: ResolvedTarget, dir: stri
     tracePath,
     ...(ranAnything ? {} : { error: `Every step is limited to other platforms with "only", so nothing was proven on ${target.platform}.` }),
   };
+}
+
+/**
+ * Identifies the test itself: its steps and targets. The name, covers and
+ * baseUrl are left out, so moving the app to another port or retitling the
+ * spec doesn't make it a "different test".
+ */
+export function specHash(spec: AcceptanceSpec): string {
+  return createHash("sha256").update(stableJson({ steps: spec.steps, targets: spec.targets ?? null })).digest("hex").slice(0, 16);
+}
+
+function stableJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(",")}]`;
+  if (v && typeof v === "object") {
+    return `{${Object.keys(v).sort().filter((k) => (v as Record<string, unknown>)[k] !== undefined)
+      .map((k) => `${JSON.stringify(k)}:${stableJson((v as Record<string, unknown>)[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(v);
 }
 
 /** Keeps large-screen videos to a sane size while preserving the aspect ratio. */
