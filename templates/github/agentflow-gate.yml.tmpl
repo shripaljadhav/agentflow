@@ -24,11 +24,15 @@ jobs:
       # so the checks and the dev stack can run.
 
       - name: Install AgentFlow
-        run: npm install -g git+https://github.com/shripaljadhav/agentflow.git
+        run: |
+          git clone --depth 1 https://github.com/shripaljadhav/agentflow.git "$RUNNER_TEMP/agentflow"
+          # npm ci (not "npm install -g git+..."): installs the dev tools the build needs, then links the command.
+          (cd "$RUNNER_TEMP/agentflow" && npm ci --no-audit --no-fund && npm link)
 
       - name: Install Playwright browsers
-        # Add webkit and/or firefox here if your acceptance specs use them.
-        run: npx -y playwright install --with-deps chromium
+        # The browser build AgentFlow's Playwright version expects. Add webkit
+        # and/or firefox here if your acceptance specs use them.
+        run: (cd "$RUNNER_TEMP/agentflow" && npx playwright install --with-deps chromium)
 
       - name: Run the gate
         # Starts the app with devStackCommand from agentflow.config.json if it
