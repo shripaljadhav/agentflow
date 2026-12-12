@@ -1,4 +1,4 @@
-import Anthropic from "@anthropic-ai/sdk";
+import { askStructured, DEFAULT_MODEL } from "../ai/structured.js";
 import { assertValidPlan, type PlanSpec, type StorySpec } from "../plan/schema.js";
 import { WEB_PLATFORMS, type Platform } from "../proof/platforms.js";
 
@@ -16,7 +16,7 @@ import { WEB_PLATFORMS, type Platform } from "../proof/platforms.js";
  * `idea` command in src/cli.ts.
  */
 
-export const DEFAULT_IDEA_MODEL = "claude-opus-5-5";
+export const DEFAULT_IDEA_MODEL = DEFAULT_MODEL;
 
 export interface GeneratedAdr {
   title: string;
@@ -112,68 +112,22 @@ export const IDEA_OUTPUT_SCHEMA = obj({
 });
 
 export async function generateFromIdea(idea: string, opts: GenerateOptions = {}): Promise<IdeaResult> {
-  const client = new Anthropic();
-  const model = opts.model ?? DEFAULT_IDEA_MODEL;
-
-  let userText = `Product idea:\n\n${idea.trim()}`;
+  let user = `Product idea:\n\n${idea.trim()}`;
   if (opts.projectContext) {
-    userText += `\n\nThis is going into an existing project. Excerpts:\n\n${opts.projectContext}`;
+    user += `\n\nThis is going into an existing project. Excerpts:\n\n${opts.projectContext}`;
   }
-  const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: userText }];
-
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    const stream = client.beta.messages.stream({
-      model,
-      max_tokens: 64000,
-      // If the model declines (a rare safety false positive on an ordinary
-      // product idea), the API retries the same request on a fallback model.
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
-      output_config: {
-        effort: "high",
-        format: { type: "json_schema", schema: IDEA_OUTPUT_SCHEMA },
-      },
-      system: SYSTEM_PROMPT,
-      messages,
-    });
-    let response: Anthropic.Beta.BetaMessage;
-    try {
-      response = await stream.finalMessage();
-    } catch (err) {
-      throw friendlyApiError(err);
-    }
-
-    if (response.stop_reason === "refusal") {
-      const why = response.stop_details?.explanation ?? "no reason given";
-      throw new Error(`Claude declined to plan this idea (${why}). Try rewording it.`);
-    }
-    if (response.stop_reason === "max_tokens") {
-      throw new Error("The plan was too long to finish in one response. Try a narrower idea, or split it into two.");
-    }
-
-    const text = response.content
-      .filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === "text")
-      .map((b) => b.text)
-      .join("");
-
-    let problem: string;
-    try {
-      return normalize(JSON.parse(text));
-    } catch (err) {
-      problem = (err as Error).message;
-    }
-
-    if (attempt === MAX_ATTEMPTS) {
-      throw new Error(`Claude's plan still failed validation after ${MAX_ATTEMPTS} tries: ${problem}`);
-    }
-    opts.onProgress?.(`Plan failed validation (${problem}); asking Claude to fix it…`);
-    messages.push({ role: "assistant", content: response.content });
-    messages.push({
-      role: "user",
-      content: `That plan failed validation: ${problem}\nReturn the whole corrected output.`,
-    });
-  }
-  throw new Error("unreachable");
+  return askStructured({
+    system: SYSTEM_PROMPT,
+    user,
+    schema: IDEA_OUTPUT_SCHEMA,
+    validate: normalize,
+    noun: "plan",
+    model: opts.model ?? DEFAULT_IDEA_MODEL,
+    maxAttempts: MAX_ATTEMPTS,
+    onProgress: opts.onProgress,
+    refusalMessage: (why) => `Claude declined to plan this idea (${why}). Try rewording it.`,
+    tooLongMessage: "The plan was too long to finish in one response. Try a narrower idea, or split it into two.",
+  });
 }
 
 /** Validates the raw model output and cleans it into the shapes the rest of AgentFlow uses. */
@@ -245,26 +199,7 @@ export function assertNoDependencyCycles(plan: PlanSpec): void {
   for (const id of deps.keys()) visit(id, []);
 }
 
-const CREDENTIALS_HINT =
-  'Sign in with "ant auth login", or set ANTHROPIC_API_KEY (get a key at https://console.anthropic.com).';
 
-function friendlyApiError(err: unknown): Error {
-  if (err instanceof Anthropic.AuthenticationError) {
-    return new Error(`Anthropic rejected the credentials. ${CREDENTIALS_HINT}`);
-  }
-  if (err instanceof Anthropic.RateLimitError) {
-    return new Error("Anthropic rate limit hit. Wait a minute and run the same command again.");
-  }
-  if (err instanceof Anthropic.APIConnectionError) {
-    return new Error("Couldn't reach the Anthropic API. Check your internet connection and try again.");
-  }
-  if (err instanceof Anthropic.APIError) {
-    return new Error(`Anthropic API error ${err.status ?? ""}: ${err.message}`);
-  }
-  const msg = (err as Error)?.message ?? String(err);
-  if (/api[_ ]?key|auth/i.test(msg)) return new Error(`No Anthropic credentials found. ${CREDENTIALS_HINT}`);
-  return err as Error;
-}
 
 export function toSlug(s: string): string {
   const slug = s

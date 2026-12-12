@@ -75,7 +75,8 @@ export class LinearAdapter implements TrackerAdapter {
     const data = await this.gql<{ issue: any }>(
       `query($id: String!) {
         issue(id: $id) {
-          id identifier title description url
+          id identifier title description url priority
+          cycle { name number }
           state { name }
           assignee { name }
           labels { nodes { name } }
@@ -92,6 +93,8 @@ export class LinearAdapter implements TrackerAdapter {
       labels: issue.labels.nodes.map((l: { name: string }) => l.name),
       state: issue.state?.name,
       assignee: issue.assignee?.name,
+      iteration: issue.cycle ? issue.cycle.name || `Cycle ${issue.cycle.number}` : undefined,
+      priority: issue.priority ? issue.priority : undefined, // Linear: 0 none, 1 urgent ... 4 low
     };
   }
 
@@ -135,7 +138,7 @@ export class LinearAdapter implements TrackerAdapter {
     return data.issue.labels.nodes.map((n) => n.id);
   }
 
-  async addLabel(id: string, label: TriageLabel): Promise<void> {
+  async addLabel(id: string, label: string): Promise<void> {
     const [current, target] = await Promise.all([this.currentLabelIds(id), this.labelId(label)]);
     const next = Array.from(new Set([...current, target]));
     await this.gql(
@@ -146,7 +149,7 @@ export class LinearAdapter implements TrackerAdapter {
     );
   }
 
-  async removeLabel(id: string, label: TriageLabel): Promise<void> {
+  async removeLabel(id: string, label: string): Promise<void> {
     const [current, target] = await Promise.all([this.currentLabelIds(id), this.labelId(label)]);
     const next = current.filter((l) => l !== target);
     await this.gql(
@@ -154,6 +157,15 @@ export class LinearAdapter implements TrackerAdapter {
         issueUpdate(id: $id, input: { labelIds: $labelIds }) { success }
       }`,
       { id, labelIds: next },
+    );
+  }
+
+  async updateDescription(id: string, body: string): Promise<void> {
+    await this.gql(
+      `mutation($id: String!, $description: String!) {
+        issueUpdate(id: $id, input: { description: $description }) { success }
+      }`,
+      { id, description: body },
     );
   }
 

@@ -12,6 +12,8 @@ export interface JiraConfig {
   baseUrl: string;
   /** Jira project key, e.g. "FMS". */
   projectKey: string;
+  /** The custom field holding sprints (default customfield_10020, Jira Cloud's usual one). */
+  sprintField?: string;
   /** Transition name used for the "in progress" state; defaults to "In Progress". */
   inProgressTransition?: string;
   /** Transition name used for "done"; defaults to "Done". */
@@ -111,6 +113,8 @@ export class JiraAdapter implements TrackerAdapter {
       state: data.fields.status?.name,
       assignee: data.fields.assignee?.displayName,
       type: data.fields.issuetype?.name,
+      iteration: jiraSprint(data.fields[this.cfg.sprintField ?? "customfield_10020"]),
+      priority: JIRA_PRIORITY[String(data.fields.priority?.name ?? "").toLowerCase()],
     };
   }
 
@@ -124,17 +128,24 @@ export class JiraAdapter implements TrackerAdapter {
     }));
   }
 
-  async addLabel(id: string, label: TriageLabel): Promise<void> {
+  async addLabel(id: string, label: string): Promise<void> {
     await this.api(`/issue/${id}`, {
       method: "PUT",
       body: JSON.stringify({ update: { labels: [{ add: label }] } }),
     });
   }
 
-  async removeLabel(id: string, label: TriageLabel): Promise<void> {
+  async removeLabel(id: string, label: string): Promise<void> {
     await this.api(`/issue/${id}`, {
       method: "PUT",
       body: JSON.stringify({ update: { labels: [{ remove: label }] } }),
+    });
+  }
+
+  async updateDescription(id: string, body: string): Promise<void> {
+    await this.api(`/issue/${id}`, {
+      method: "PUT",
+      body: JSON.stringify({ fields: { description: plainTextToAdf(body) } }),
     });
   }
 
@@ -207,4 +218,13 @@ function adfToPlainText(adf: unknown): string {
   };
   const doc = adf as { content?: unknown[] };
   return (doc.content ?? []).map(walk).join("\n\n");
+}
+
+const JIRA_PRIORITY: Record<string, number> = { highest: 1, blocker: 1, high: 2, critical: 2, medium: 3, major: 3, low: 4, minor: 4, lowest: 5, trivial: 5 };
+
+/** Jira's sprint field holds every sprint the issue has been in: prefer the active one, else the latest. */
+function jiraSprint(field: unknown): string | undefined {
+  if (!Array.isArray(field) || !field.length) return undefined;
+  const sprints = field as { name?: string; state?: string }[];
+  return (sprints.find((s) => s.state === "active") ?? sprints[sprints.length - 1]).name;
 }

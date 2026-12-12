@@ -79,14 +79,18 @@ export class FakeTracker implements TrackerAdapter {
     (await this.ticket(id)).dependsOn.push(dependsOnId);
   }
 
-  async addLabel(id: string, label: TriageLabel) {
+  async addLabel(id: string, label: string) {
     const t = await this.ticket(id);
     if (!t.labels.includes(label)) t.labels.push(label);
   }
 
-  async removeLabel(id: string, label: TriageLabel) {
+  async removeLabel(id: string, label: string) {
     const t = await this.ticket(id);
     t.labels = t.labels.filter((l) => l !== label);
+  }
+
+  async updateDescription(id: string, body: string) {
+    (await this.ticket(id)).description = body;
   }
 
   async addComment(id: string, body: string) {

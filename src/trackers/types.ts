@@ -32,6 +32,10 @@ export interface Ticket extends TicketRef {
   assignee?: string;
   /** The tracker's own item type when it has one, e.g. "Bug" in Jira or Azure DevOps. */
   type?: string;
+  /** Sprint / cycle / iteration / milestone the ticket is planned in, if any. */
+  iteration?: string;
+  /** 1 = most urgent ... 5 = least, from the tracker's own priority field. Undefined when unset. */
+  priority?: number;
 }
 
 export type TicketKind = "epic" | "feature" | "story";
@@ -85,11 +89,14 @@ export interface TrackerAdapter {
    */
   linkDependency(id: string, dependsOnId: string): Promise<void>;
 
-  /** Add (never remove) a canonical triage label on a ticket. */
-  addLabel(id: string, label: TriageLabel): Promise<void>;
+  /** Add a label: a canonical triage label, or another one such as "bug". Created on the tracker if needed. */
+  addLabel(id: string, label: TriageLabel | string): Promise<void>;
 
-  /** Remove a canonical triage label from a ticket. */
-  removeLabel(id: string, label: TriageLabel): Promise<void>;
+  /** Remove a label from a ticket. */
+  removeLabel(id: string, label: TriageLabel | string): Promise<void>;
+
+  /** Replace the ticket's description (Markdown). Used by triage to add acceptance criteria. */
+  updateDescription(id: string, body: string): Promise<void>;
 
   /** Post a plain-text/markdown comment — used for proof verdicts and progress notes. */
   addComment(id: string, body: string): Promise<void>;

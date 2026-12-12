@@ -1,0 +1,66 @@
+# Autopilot runbook — {{PROJECT_NAME}}
+
+The autopilot works the tracker without anyone running commands. Each cycle:
+
+1. **Triage.** Tickets labelled `needs-triage` are read by Claude and either get testable
+   acceptance criteria and `ready-for-agent`, get specific questions and `needs-info`, are split
+   into stories, or go to a person with `ready-for-human` (payments, security, data deletion,
+   legal, infrastructure, anything irreversible).
+2. **Pick the next ticket.** `ready-for-agent`, not blocked by an unfinished dependency, in the
+   configured sprint if one is set, most urgent first, then in plan order.
+3. **Build it.** On its own branch, the coding agent implements it, writes the acceptance spec
+   and runs the proof (for bugs, it records the spec failing first).
+4. **Check it independently.** The autopilot runs `agentflow gate` itself: the project's checks
+   plus every earlier acceptance spec on every platform. If anything fails, the agent gets the
+   failures and another try (`autopilot.maxAttempts`, default 2). Still failing: the ticket goes
+   to a person with the reasons, and the work stays on its branch.
+5. **Ship it**, as far as `autopilot.level` allows:
+   - `assist`: opens a pull request and stops (a person merges).
+   - `merge`: brings in the latest `{{BASE_BRANCH}}`, re-checks if it moved, merges, closes the
+     ticket with the evidence.
+   - `full`: also releases to each environment in order (staging, then production), replays the
+     specs there, rolls back automatically if production fails, and closes the ticket only once
+     it's live.
+
+Changes touching `autopilot.humanReviewPaths` always stop at a pull request.
+
+## Running it
+
+```bash
+agentflow queue                 # what it would work on next, and what's waiting
+agentflow autopilot             # one cycle: triage, then the whole queue
+agentflow autopilot --watch     # keep going, checking every 5 minutes
+```
+
+In GitHub Actions: `.github/workflows/agentflow-autopilot.yml` runs it when a ticket is labelled
+`needs-triage` or `ready-for-agent`, and hourly. Secrets:
+
+| Secret | Why |
+|---|---|
+| `ANTHROPIC_API_KEY` | Triage and the Claude Code agent |
+| `AGENTFLOW_TOKEN` | A fine-grained token (contents, pull requests, issues: read/write) so its pull requests trigger the gate workflow. Without it, it falls back to `GITHUB_TOKEN`, and the gate won't run on its PRs. |
+
+## Config
+
+```json
+"autopilot": {
+  "level": "assist",
+  "agent": { "preset": "claude", "timeoutMinutes": 60 },
+  "maxAttempts": 2,
+  "iteration": "Sprint 14",
+  "humanReviewPaths": ["**/auth/**", "**/payments/**", "migrations/**", ".github/**"]
+},
+"environments": {
+  "staging":    { "deploy": "./deploy.sh staging",    "url": "https://staging.example.com" },
+  "production": { "deploy": "./deploy.sh production", "url": "https://example.com",
+                  "rollback": "./deploy.sh production --to $AGENTFLOW_PREVIOUS_COMMIT" }
+}
+```
+
+On production, only acceptance specs marked `smoke: true` are replayed: mark specs that are
+read-only or use test data.
+
+## When it hands something to you
+
+The ticket gets `ready-for-human` and a comment with the reasons; the branch has the work so far.
+Fix it yourself, or fix the cause (an unclear ticket, a flaky spec) and put `ready-for-agent` back.

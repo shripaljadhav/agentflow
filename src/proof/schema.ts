@@ -62,6 +62,11 @@ export interface AcceptanceSpec {
    * Only for behaviour that was changed on purpose: never to silence a failure.
    */
   retired?: string;
+  /**
+   * Safe to replay against production: read-only, or only touches test data.
+   * `agentflow deploy` runs just these on environments set to "smoke".
+   */
+  smoke?: boolean;
 }
 
 export function assertValidSpec(spec: unknown): AcceptanceSpec {

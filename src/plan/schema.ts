@@ -160,7 +160,7 @@ export function flattenPlan(plan: PlanSpec): PlanNode[] {
   return nodes;
 }
 
-function renderStoryBody(story: StorySpec): string {
+export function renderStoryBody(story: StorySpec): string {
   const sections: string[] = [];
   if (story.context) sections.push(`## Context\n\n${story.context}`);
   if (story.userStory) sections.push(`## User story\n\n${story.userStory}`);

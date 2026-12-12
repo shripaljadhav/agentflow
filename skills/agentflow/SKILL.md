@@ -166,6 +166,14 @@ resolve a ticket with no evidence of any kind attached — if a ticket genuinely
 observable behaviour at all, say so: it's usually a sign it was sliced horizontally and should
 have been part of a vertical ticket instead.
 
+## When you're run by the autopilot
+
+`agentflow autopilot` runs you headless with a prompt naming the ticket, the rules and the exact
+spec path. Follow that prompt over anything here: stay on the branch you were given, don't
+commit, push, merge, or touch the ticket's labels, and leave questions in `AGENTFLOW_NOTES.md`.
+The autopilot re-runs the proof and the gate itself, so only real passes count. See
+[`docs/autopilot.md`](../../docs/autopilot.md).
+
 ## What this skill will never do on its own
 
 - Never invent or relax a ticket's acceptance criteria to make implementation easier.

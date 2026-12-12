@@ -77,3 +77,12 @@ node ~/code/agentflow/bin/agentflow proof run docs/evidence/<ticket>-<slug>/acce
 
 Watching the browser do it is how you catch a spec that technically passes against the wrong
 element. Once you trust a given spec, CI can run it with `--headless=true`.
+
+## 8. Let it run on its own
+
+Once you've watched a few tickets go through by hand, add `--with-autopilot` to `init` (or start
+from nothing with `agentflow new "<idea>" --dir <folder> --tracker ...`) and run
+`agentflow autopilot`. It triages new tickets, builds ready ones with your coding agent, checks
+them independently, and opens pull requests, merges, or releases depending on
+`autopilot.level`. Start with `assist`. Full guide: [autopilot.md](autopilot.md).
+
