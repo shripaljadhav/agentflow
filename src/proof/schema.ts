@@ -5,6 +5,8 @@
  * that workflow don't have to relearn a new mental model — just a YAML shape.
  */
 
+import { assertPlatforms, type Platform, type ProofTarget } from "./platforms.js";
+
 export interface Locator {
   tag?: string;
   role?: string;
@@ -16,7 +18,13 @@ export interface Locator {
   nthOf?: number;
 }
 
-export type Step =
+/** Fields every step can carry. */
+export interface StepCommon {
+  /** Run this step only on these platforms (e.g. opening a hamburger menu on web-mobile). Default: every target. */
+  only?: Platform[];
+}
+
+export type Step = StepCommon & (
   | { action: "goto"; path: string }
   | { action: "clear_cookies" }
   | { action: "click"; locator: Locator; timeoutMs?: number }
@@ -31,7 +39,8 @@ export type Step =
       headers?: Record<string, string>;
       body?: unknown;
       assertStatus: number;
-    };
+    }
+);
 
 export interface AcceptanceSpec {
   /** Short human title; echoed into the verdict and the attached comment. */
@@ -40,6 +49,12 @@ export interface AcceptanceSpec {
   covers?: string[];
   /** Base URL the dev stack is served at, e.g. http://127.0.0.1:5183 */
   baseUrl: string;
+  /**
+   * Where to run the steps: phones, tablets, desktop and large screens. Each
+   * target gets its own video and trace. Leave out to use one default target per
+   * platform in agentflow.config.json's "platforms" (or a single desktop run).
+   */
+  targets?: ProofTarget[];
   steps: Step[];
 }
 
@@ -55,6 +70,10 @@ export function assertValidSpec(spec: unknown): AcceptanceSpec {
     if (!step || typeof (step as Step).action !== "string") {
       throw new Error(`steps[${i}] is missing "action".`);
     }
+    if ((step as Step).only !== undefined) assertPlatforms((step as Step).only, `steps[${i}].only`);
+  }
+  if (s.targets !== undefined && (!Array.isArray(s.targets) || s.targets.length === 0)) {
+    throw new Error('"targets" must be a non-empty list when given.');
   }
   return s as AcceptanceSpec;
 }

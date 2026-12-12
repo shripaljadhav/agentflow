@@ -5,6 +5,17 @@ name: Example — sign in and see the dashboard heading
 covers:
   - "Given a signed-in user, when they land on /, then they see the Dashboard heading"
 baseUrl: http://127.0.0.1:3000
+
+# Where to run it. Leave "targets" out to run once per platform listed in
+# agentflow.config.json "platforms" (web-desktop, web-mobile, web-tablet, web-large).
+# Each target gets its own video; the run passes only if every target passes.
+targets:
+  - { device: "Pixel 7" }        # web-mobile
+  - { viewport: [1440, 900] }    # web-desktop
+  # - { device: "iPad Pro 11" }                  # web-tablet
+  # - { viewport: [2560, 1440] }                 # web-large
+  # - { device: "iPhone 15", browser: webkit }   # Safari engine: npx playwright install webkit
+
 steps:
   - action: goto
     path: /

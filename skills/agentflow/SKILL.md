@@ -116,7 +116,12 @@ locator rules. Then:
 agentflow proof run <path/to/acceptance.yaml> --headless=false
 ```
 
-Read the printed `SessionResult` JSON. `passed: false` means a step failed — fix the
+The spec runs once per target: by default one per platform in `agentflow.config.json`
+(`web-desktop`, `web-mobile`, `web-tablet`, `web-large`), each with its own video. Use
+`only: [<platform>]` on a step that only applies to some screens (a mobile menu button, say).
+Never remove a platform or a target to make a run pass.
+
+Read the printed `SessionResult` JSON. `passed: false` means a step failed on at least one target — fix the
 implementation or the spec and re-run; never edit the spec just to make a failing assertion
 pass without first checking which one is actually wrong.
 
@@ -132,8 +137,10 @@ agentflow ticket attach-evidence <ticket-id> <sessionId>
 agentflow ticket resolve <ticket-id> --session <sessionId>
 ```
 
-`resolve` itself refuses to run against anything but a verified, passing session — this is
-enforced by the CLI, not just a convention you have to remember.
+`resolve` itself refuses to run against anything but a verified, passing session that proved
+every platform the ticket affects (its `Prove on:` line, or else every platform in the config).
+This is enforced by the CLI, not just a convention you have to remember. If platforms were
+proven in separate runs, pass every session: `--session <id1> <id2>`.
 
 ### Tickets with no browser surface
 

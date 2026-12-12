@@ -1,3 +1,5 @@
+import { assertPlatforms, type Platform } from "../proof/platforms.js";
+
 /**
  * The structured breakdown a natural-language product idea turns into before
  * any real tickets get created. Three fixed levels — Epic → Feature → Story —
@@ -26,6 +28,11 @@ export interface StorySpec {
   dependsOn?: string[];
   /** Defaults to true. Set false for a story that still needs human triage before an agent touches it. */
   readyForAgent?: boolean;
+  /**
+   * Platforms this story must be proven on before its ticket can be resolved,
+   * e.g. ["web-mobile"]. Leave out for every platform in agentflow.config.json.
+   */
+  platforms?: Platform[];
 }
 
 export interface FeatureSpec {
@@ -43,6 +50,8 @@ export interface EpicSpec {
 }
 
 export interface PlanSpec {
+  /** Platforms the product supports. `agentflow idea` copies these into agentflow.config.json. */
+  platforms?: Platform[];
   /** Product name, used in generated ticket titles/bodies. */
   product: string;
   /** One-paragraph summary of what's being built and for whom. */
@@ -82,6 +91,7 @@ export function assertValidPlan(raw: unknown): PlanSpec {
       }
       for (const story of feature.stories) {
         checkId(story.id, seen, "story");
+        if (story.platforms !== undefined) assertPlatforms(story.platforms, `Story "${story.id}" platforms`);
         if (!Array.isArray(story.acceptanceCriteria) || story.acceptanceCriteria.length === 0) {
           throw new Error(`Story "${story.id}" must have non-empty "acceptanceCriteria".`);
         }
@@ -102,6 +112,7 @@ export function assertValidPlan(raw: unknown): PlanSpec {
     }
   }
 
+  if (plan.platforms !== undefined) assertPlatforms(plan.platforms, 'Plan "platforms"');
   return plan as PlanSpec;
 }
 
@@ -160,6 +171,10 @@ function renderStoryBody(story: StorySpec): string {
     sections.push(`## Business rules and validation\n\n${story.businessRules.map((r) => `- ${r}`).join("\n")}`);
   }
   sections.push(`## Acceptance criteria\n\n${story.acceptanceCriteria.map((c) => `- ${c}`).join("\n")}`);
+  if (story.platforms?.length) {
+    // `agentflow ticket resolve` reads this exact line to know which platforms need proof.
+    sections.push(`## Platforms\n\nProve on: ${story.platforms.join(", ")}`);
+  }
   if (story.dependsOn?.length) {
     sections.push(`## Dependencies\n\nDepends on: ${story.dependsOn.join(", ")}`);
   }

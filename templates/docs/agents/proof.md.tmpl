@@ -18,6 +18,11 @@ name: <short description of what this proves>
 covers:
   - "Given … when … then … (copy the ticket's acceptance criteria verbatim)"
 baseUrl: {{APP_URL}}
+# targets: leave out to run once per platform in agentflow.config.json "platforms".
+# List devices to choose them yourself, e.g.:
+# targets:
+#   - { device: "Pixel 7" }
+#   - { viewport: [1440, 900] }
 steps:
   - action: goto
     path: /
@@ -59,6 +64,14 @@ steps:
 - A step failing stops the run immediately — later steps are never attempted once the flow has
   diverged from what the ticket describes.
 
+### Phones, tablets, desktop and large screens
+
+The spec runs once per platform the product supports (`platforms` in `agentflow.config.json`:
+`web-desktop`, `web-mobile`, `web-tablet`, `web-large`), each with its own video. If a step only
+applies to some screens, such as opening a hamburger menu, add `only: [web-mobile]` to it. Don't
+cut a platform from the run to make it pass: a layout that's broken on phones is a real failure.
+Full reference: `docs/proof-cli.md` in the AgentFlow repo.
+
 ## 2. Run it
 
 ```bash
@@ -83,8 +96,10 @@ this with uploading the raw session directory to storage you don't control.
 
 ```bash
 agentflow ticket attach-evidence <ticket-id> <session-id>
-agentflow ticket resolve <ticket-id>
+agentflow ticket resolve <ticket-id> --session <session-id>
 ```
 
-`resolve` refuses to run unless a verified, passing session has already been attached to that
-ticket.
+`resolve` refuses unless the session is a verified pass **and** it proved every platform the
+ticket affects: the ticket's `Prove on:` line, or else every platform in
+`agentflow.config.json`. If platforms were proven in separate runs, pass them all:
+`--session <id1> <id2>`.

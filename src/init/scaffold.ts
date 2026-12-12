@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import type { Platform } from "../proof/platforms.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,6 +24,8 @@ export interface InitOptions {
   devStackCommand?: string;
   withAutoTrigger?: boolean;
   baseBranch?: string;
+  /** Platforms the product supports, e.g. ["web-desktop", "web-mobile"]. */
+  platforms?: Platform[];
 }
 
 function render(template: string, vars: Record<string, string>): string {
@@ -86,6 +89,7 @@ export async function scaffoldProject(opts: InitOptions): Promise<{ created: str
     devStackCommand: opts.devStackCommand,
     appUrl: opts.appUrl,
     evidenceDir,
+    ...(opts.platforms?.length ? { platforms: opts.platforms } : {}),
   };
   await writeIfAbsent(
     path.join(opts.projectRoot, "agentflow.config.json"),

@@ -1,13 +1,31 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { chromium, type Browser, type Page } from "playwright";
+import { chromium, firefox, webkit, devices, type BrowserType, type Page } from "playwright";
 import type { AcceptanceSpec, Locator, Step } from "./schema.js";
+import { targetsFor, type BrowserName, type Platform, type ResolvedTarget } from "./platforms.js";
 
 export interface StepResult {
   step: Step;
   ok: boolean;
+  /** True when the step's `only` list excluded this target's platform. */
+  skipped?: boolean;
   error?: string;
   screenshotPath?: string;
+}
+
+/** One device/screen the spec ran on, with its own recording. */
+export interface TargetResult {
+  name: string;
+  platform: Platform;
+  device?: string;
+  browser: BrowserName;
+  viewport: { width: number; height: number };
+  passed: boolean;
+  steps: StepResult[];
+  videoPath?: string;
+  tracePath?: string;
+  /** Set when the browser couldn't even start (e.g. webkit not installed). */
+  error?: string;
 }
 
 export interface SessionResult {
@@ -16,8 +34,12 @@ export interface SessionResult {
   covers: string[];
   startedAt: string;
   finishedAt: string;
+  /** True only when every target passed. */
   passed: boolean;
-  steps: StepResult[];
+  /** One entry per device/screen. Missing on sessions recorded before multi-target runs. */
+  targets?: TargetResult[];
+  /** Legacy single-target fields (sessions recorded before multi-target runs). */
+  steps?: StepResult[];
   videoPath?: string;
   tracePath?: string;
   sessionDir: string;
@@ -27,6 +49,29 @@ export interface RunOptions {
   /** Directory evidence (video/trace/screenshots/verdict.json) is written under. */
   outDir: string;
   headless?: boolean;
+  /** The project's supported platforms (agentflow.config.json), used when the spec lists no targets. */
+  platforms?: Platform[];
+  /** Called as each target finishes. */
+  onTarget?: (t: TargetResult) => void;
+}
+
+const BROWSERS: Record<BrowserName, BrowserType> = { chromium, webkit, firefox };
+
+/** Reads a session's targets, turning a legacy single-run session into one web-desktop target. */
+export function sessionTargets(session: SessionResult): TargetResult[] {
+  if (session.targets) return session.targets;
+  return [
+    {
+      name: "web-desktop",
+      platform: "web-desktop",
+      browser: "chromium",
+      viewport: { width: 1280, height: 720 },
+      passed: session.passed,
+      steps: session.steps ?? [],
+      videoPath: session.videoPath,
+      tracePath: session.tracePath,
+    },
+  ];
 }
 
 function buildLocator(page: Page, locator: Locator) {
@@ -49,63 +94,113 @@ function buildLocator(page: Page, locator: Locator) {
 }
 
 /**
- * Runs one acceptance spec against a real Chromium browser, recording a video
- * and a full Playwright trace for the whole session — this is the mechanical
- * core of the "proof" gate: nothing here can pass silently, because every step
- * either resolves against the real DOM or the run stops and is marked failed.
+ * Runs one acceptance spec on every target (phone, tablet, desktop, large
+ * screen...), recording a video and a full Playwright trace for each. This is
+ * the mechanical core of the "proof" gate: nothing here can pass silently,
+ * because every step either resolves against the real DOM or that target's run
+ * stops and is marked failed. A failure on one target doesn't stop the others,
+ * so one run shows every platform that's broken.
  */
 export async function runAcceptance(spec: AcceptanceSpec, opts: RunOptions): Promise<SessionResult> {
+  const targets = targetsFor(spec.targets, opts.platforms);
   const sessionId = new Date().toISOString().replace(/[:.]/g, "-") + "-" + Math.random().toString(36).slice(2, 8);
   const sessionDir = path.join(opts.outDir, sessionId);
   await mkdir(sessionDir, { recursive: true });
 
   const startedAt = new Date().toISOString();
-  const browser: Browser = await chromium.launch({ headless: opts.headless ?? true });
-  const context = await browser.newContext({
-    recordVideo: { dir: sessionDir },
-    baseURL: spec.baseUrl,
-  });
-  await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
-  const page = await context.newPage();
-
-  const results: StepResult[] = [];
-  let overallOk = true;
-
-  for (const [i, step] of spec.steps.entries()) {
-    try {
-      await runStep(page, spec.baseUrl, step);
-      results.push({ step, ok: true });
-    } catch (err) {
-      const screenshotPath = path.join(sessionDir, `step-${String(i).padStart(3, "0")}.jpg`);
-      await page.screenshot({ path: screenshotPath, type: "jpeg" }).catch(() => undefined);
-      results.push({ step, ok: false, error: (err as Error).message, screenshotPath });
-      overallOk = false;
-      break; // stop at first failure — a later step passing proves nothing once the flow has diverged
-    }
+  const results: TargetResult[] = [];
+  for (const target of targets) {
+    const result = await runTarget(spec, target, path.join(sessionDir, folderName(target.name)), opts.headless ?? true);
+    results.push(result);
+    opts.onTarget?.(result);
   }
 
-  const tracePath = path.join(sessionDir, "trace.zip");
-  await context.tracing.stop({ path: tracePath });
-  await context.close();
-  const video = await page.video()?.path().catch(() => undefined);
-  await browser.close();
-
-  const finishedAt = new Date().toISOString();
   const session: SessionResult = {
     sessionId,
     name: spec.name,
     covers: spec.covers ?? [],
     startedAt,
-    finishedAt,
-    passed: overallOk,
-    steps: results,
-    videoPath: video,
-    tracePath,
+    finishedAt: new Date().toISOString(),
+    passed: results.every((r) => r.passed),
+    targets: results,
     sessionDir,
   };
 
   await writeFile(path.join(sessionDir, "verdict.json"), JSON.stringify(session, null, 2));
   return session;
+}
+
+async function runTarget(spec: AcceptanceSpec, target: ResolvedTarget, dir: string, headless: boolean): Promise<TargetResult> {
+  await mkdir(dir, { recursive: true });
+  const base = { name: target.name, platform: target.platform, device: target.device, browser: target.browser, viewport: target.viewport };
+
+  let browser;
+  try {
+    browser = await BROWSERS[target.browser].launch({ headless });
+  } catch (err) {
+    const msg = (err as Error).message;
+    const hint = /Executable doesn't exist|install/i.test(msg) ? ` Install it with: npx playwright install ${target.browser}` : "";
+    return { ...base, passed: false, steps: [], error: `Couldn't start ${target.browser}.${hint}\n${msg.split("\n")[0]}` };
+  }
+
+  // A device profile brings touch, a mobile user agent and the device scale factor;
+  // the browser engine is whatever the target asked for.
+  const { defaultBrowserType: _ignored, ...deviceOptions } = target.device ? devices[target.device] : ({} as (typeof devices)[string]);
+  if (target.browser === "firefox") delete (deviceOptions as { isMobile?: boolean }).isMobile; // firefox has no mobile mode
+  const context = await browser.newContext({
+    ...deviceOptions,
+    viewport: target.viewport,
+    recordVideo: { dir, size: fitVideo(target.viewport) },
+    baseURL: spec.baseUrl,
+  });
+  await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
+  const page = await context.newPage();
+
+  const steps: StepResult[] = [];
+  let ok = true;
+  for (const [i, step] of spec.steps.entries()) {
+    if (step.only && !step.only.includes(target.platform)) {
+      steps.push({ step, ok: true, skipped: true });
+      continue;
+    }
+    try {
+      await runStep(page, spec.baseUrl, step);
+      steps.push({ step, ok: true });
+    } catch (err) {
+      const screenshotPath = path.join(dir, `step-${String(i).padStart(3, "0")}.jpg`);
+      await page.screenshot({ path: screenshotPath, type: "jpeg" }).catch(() => undefined);
+      steps.push({ step, ok: false, error: (err as Error).message, screenshotPath });
+      ok = false;
+      break; // stop at first failure — a later step passing proves nothing once the flow has diverged
+    }
+  }
+
+  const tracePath = path.join(dir, "trace.zip");
+  await context.tracing.stop({ path: tracePath });
+  await context.close();
+  const videoPath = await page.video()?.path().catch(() => undefined);
+  await browser.close();
+
+  const ranAnything = steps.some((s) => !s.skipped);
+  return {
+    ...base,
+    passed: ok && ranAnything,
+    steps,
+    videoPath,
+    tracePath,
+    ...(ranAnything ? {} : { error: `Every step is limited to other platforms with "only", so nothing was proven on ${target.platform}.` }),
+  };
+}
+
+/** Keeps large-screen videos to a sane size while preserving the aspect ratio. */
+function fitVideo(v: { width: number; height: number }): { width: number; height: number } {
+  const scale = Math.min(1, 1280 / Math.max(v.width, v.height));
+  const even = (n: number) => Math.max(2, Math.round((n * scale) / 2) * 2);
+  return { width: even(v.width), height: even(v.height) };
+}
+
+function folderName(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "target";
 }
 
 async function runStep(page: Page, baseUrl: string, step: Step): Promise<void> {

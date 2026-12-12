@@ -72,6 +72,8 @@ export async function writeIdeaOutputs(
       `# ${result.productName} — Product Brief`,
       generatedNote,
       result.productBrief.trim(),
+      `## Platforms\n\nEvery ticket must be proven with a recorded browser run on: ${result.platforms.map((p) => `\`${p}\``).join(", ")} ` +
+        `(unless the story names fewer). This list is in \`agentflow.config.json\` as \`platforms\`.`,
       section("Assumptions made", result.assumptions),
       section("Open questions for a human", result.openQuestions),
       `## How this feeds the plan\n\nThe Epic → Feature → Story breakdown lives in [\`plan/${result.slug}.yaml\`](plan/${result.slug}.yaml). ` +

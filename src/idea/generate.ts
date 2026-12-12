@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { assertValidPlan, type PlanSpec, type StorySpec } from "../plan/schema.js";
+import { WEB_PLATFORMS, type Platform } from "../proof/platforms.js";
 
 /**
  * Turns a plain-language product idea into everything the rest of AgentFlow
@@ -31,6 +32,8 @@ export interface IdeaResult {
   adrs: GeneratedAdr[];
   assumptions: string[];
   openQuestions: string[];
+  /** Platforms the product supports, e.g. ["web-desktop", "web-mobile"]. */
+  platforms: Platform[];
   plan: PlanSpec;
 }
 
@@ -65,12 +68,16 @@ Write:
    - context: what already exists at that point and what this story adds.
    - dependsOn: only real ordering constraints, using ids from this plan. No cycles.
    - readyForAgent: true when the story is fully specified; false when it needs a human decision first (it should then relate to an open question).
+   - platforms: leave empty when the story must work on every platform the product supports. List platforms only when the story really is platform-specific (e.g. ["web-mobile"] for a bottom navigation bar shown only on phones).
    - Use empty strings/arrays for fields that don't apply.
+
+5. platforms: the platforms the product supports, from: web-desktop (laptop/desktop browser), web-mobile (phone browser), web-tablet (tablet browser), web-large (large or TV-sized screens). Every story is proven with a recorded browser run on each platform it affects before its ticket can be closed, so list what the product genuinely has to work on. For a consumer web app that is usually web-desktop and web-mobile; add web-tablet or web-large only when the idea calls for them. Native iOS/Android apps can't be proven yet: if the idea asks for one, plan a responsive web app, list web-mobile, and say so in assumptions.
 
 Also give productName (human-readable) and slug (short kebab-case, used for file names).`;
 
 const STRING = { type: "string" } as const;
 const STRING_ARRAY = { type: "array", items: STRING } as const;
+const PLATFORM_ARRAY = { type: "array", items: { type: "string", enum: [...WEB_PLATFORMS] } } as const;
 
 function obj(properties: Record<string, unknown>) {
   return { type: "object", properties, required: Object.keys(properties), additionalProperties: false };
@@ -86,6 +93,7 @@ const STORY_SCHEMA = obj({
   acceptanceCriteria: STRING_ARRAY,
   dependsOn: STRING_ARRAY,
   readyForAgent: { type: "boolean" },
+  platforms: PLATFORM_ARRAY,
 });
 
 const FEATURE_SCHEMA = obj({ id: STRING, title: STRING, description: STRING, stories: { type: "array", items: STORY_SCHEMA } });
@@ -99,6 +107,7 @@ export const IDEA_OUTPUT_SCHEMA = obj({
   adrs: { type: "array", items: obj({ title: STRING, slug: STRING, markdown: STRING }) },
   assumptions: STRING_ARRAY,
   openQuestions: STRING_ARRAY,
+  platforms: PLATFORM_ARRAY,
   plan: obj({ product: STRING, summary: STRING, epics: { type: "array", items: EPIC_SCHEMA } }),
 });
 
@@ -181,6 +190,8 @@ export function normalize(raw: unknown): IdeaResult {
     }
   }
   if (!r.plan.product) r.plan.product = r.productName;
+  const platforms = [...new Set(r.platforms?.length ? r.platforms : (["web-desktop"] as Platform[]))];
+  r.plan = { product: r.plan.product, ...(r.plan.summary ? { summary: r.plan.summary } : {}), platforms, epics: r.plan.epics };
 
   const plan = assertValidPlan(r.plan);
   assertNoDependencyCycles(plan);
@@ -193,6 +204,7 @@ export function normalize(raw: unknown): IdeaResult {
     adrs: (r.adrs ?? []).map((a) => ({ ...a, slug: toSlug(a.slug || a.title) })),
     assumptions: r.assumptions ?? [],
     openQuestions: r.openQuestions ?? [],
+    platforms,
     plan,
   };
 }
@@ -207,7 +219,13 @@ function cleanStory(s: StorySpec): StorySpec {
   out.readyForAgent = s.readyForAgent !== false;
   // Key order: put acceptanceCriteria after the descriptive fields, like the example plan.
   const { acceptanceCriteria, dependsOn, readyForAgent, ...rest } = out;
-  return { ...rest, acceptanceCriteria, ...(dependsOn ? { dependsOn } : {}), readyForAgent };
+  return {
+    ...rest,
+    acceptanceCriteria,
+    ...(dependsOn ? { dependsOn } : {}),
+    ...(s.platforms?.length ? { platforms: [...new Set(s.platforms)] } : {}),
+    readyForAgent,
+  };
 }
 
 export function assertNoDependencyCycles(plan: PlanSpec): void {
