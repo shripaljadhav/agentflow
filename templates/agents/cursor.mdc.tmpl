@@ -1,0 +1,16 @@
+---
+description: AgentFlow rules for {{PROJECT_NAME}} (tickets, proof runs, definition of done)
+alwaysApply: true
+---
+
+Follow @AGENTS.md at the repository root. It is the single source of truth for how work is done
+in this project: how to pick up and claim tickets, how to turn a plain-language idea into a plan
+and tickets, and the definition of done.
+
+Never skip these, whatever the task:
+
+- Only pick up tickets labelled `ready-for-agent`. The ticket is the requirement.
+- A ticket is done only after `agentflow proof run` has passed on every platform it affects,
+  `agentflow proof verify` prints `"verified": true`, the evidence is attached with
+  `agentflow ticket attach-evidence`, and `agentflow ticket resolve <id> --session <id>`
+  accepts it. Never weaken a spec or drop a platform to make a run pass.

@@ -20,11 +20,14 @@ AgentFlow checkout:
 ```bash
 cd ~/code/your-project
 node ~/code/agentflow/bin/agentflow init --tracker github --tracker-config '{"repo":"you/your-project"}' \
-  --platforms web-desktop,web-mobile
+  --platforms web-desktop,web-mobile --agents cursor
 ```
 
 `--platforms` is where the product has to work (`web-desktop`, `web-mobile`, `web-tablet`,
 `web-large`). Every ticket must then be proven on each one before it can be resolved.
+
+Add `--agents cursor` (or `claude`, `copilot`, `gemini`, a comma-separated list, or `all`) so
+your AI tool loads `AGENTS.md` automatically.
 
 This is safe to run on a brand-new project or an existing one with years of history — it only
 ever creates files that don't already exist, and tells you which ones it left alone.

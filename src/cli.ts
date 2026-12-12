@@ -2,7 +2,7 @@
 import { Command } from "commander";
 import path from "node:path";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
-import { scaffoldProject } from "./init/scaffold.js";
+import { scaffoldProject, parseAgentTools, AGENT_TOOLS } from "./init/scaffold.js";
 import { loadConfig, sessionsDir, configPath, type AgentFlowConfig } from "./config.js";
 import { buildTracker } from "./trackers/registry.js";
 import type { TrackerAdapter } from "./trackers/types.js";
@@ -64,10 +64,12 @@ program
   .option("--with-auto-trigger", "Also scaffold a GitHub Actions workflow that auto-picks-up issues labeled ready-for-agent (GitHub tracker only)", false)
   .option("--base-branch <branch>", "Branch the auto-trigger workflow checks out and opens PRs against", "main")
   .option("--platforms <list>", `Comma-separated platforms the product supports: ${WEB_PLATFORMS.join(", ")}`)
+  .option("--agents <list>", `AI tools to write an instructions file for, so each loads AGENTS.md: ${Object.keys(AGENT_TOOLS).join(", ")}, or all`)
   .action(async (opts) => {
     const trackerConfig = JSON.parse(opts.trackerConfig);
     const platforms = opts.platforms ? assertPlatforms(splitList(opts.platforms), "--platforms") : undefined;
-    const { created, skipped } = await scaffoldProject({
+    const agents = opts.agents ? parseAgentTools(opts.agents) : undefined;
+    const { created, skipped, notes } = await scaffoldProject({
       projectName: opts.projectName,
       projectRoot: process.cwd(),
       tracker: opts.tracker,
@@ -77,6 +79,7 @@ program
       withAutoTrigger: opts.withAutoTrigger,
       baseBranch: opts.baseBranch,
       platforms,
+      agents,
     });
     console.log(`Created ${created.length} file(s):`);
     for (const f of created) console.log(`  + ${path.relative(process.cwd(), f)}`);
@@ -84,6 +87,7 @@ program
       console.log(`Left ${skipped.length} existing file(s) untouched:`);
       for (const f of skipped) console.log(`  = ${path.relative(process.cwd(), f)}`);
     }
+    for (const n of notes) console.log(`\nNote: ${n}`);
     console.log(`\nNext: fill in trackerConfig in agentflow.config.json, then run "agentflow ticket list --label ready-for-agent".`);
   });
 
