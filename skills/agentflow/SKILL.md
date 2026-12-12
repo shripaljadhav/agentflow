@@ -24,7 +24,9 @@ Check for `agentflow.config.json` at the project root.
 ## 1. A brand-new idea instead of an existing project?
 
 If the person describes a product in plain language ("build me an app that...") rather than
-pointing at existing code, this is the path. Don't run a question-and-answer planning session:
+pointing at existing code, this is the path. (Projects set up with `agentflow init` carry the
+same workflow in their `AGENTS.md`, so agents in other tools such as Cursor or Copilot follow it
+too. If that file and this one ever disagree, the project's `AGENTS.md` wins.) Don't run a question-and-answer planning session:
 the person wants to hand over the idea and have the rest done. Fill the gaps with sensible,
 conventional choices, and write every choice down as an assumption they can review.
 

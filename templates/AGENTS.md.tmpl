@@ -35,6 +35,52 @@ silently overriding the decision.
 the agreed scope. Never add, remove, or reinterpret what it says while implementing it. A gap
 or contradiction gets raised as a comment on the ticket, not settled unilaterally in code.
 
+## Starting from a plain-language idea
+
+When someone describes a product or a big new feature in plain language ("build me an app
+that...", "add team accounts") instead of pointing at a ticket, turn it into a plan and tickets
+yourself. Don't run a question-and-answer session: fill the gaps with sensible, conventional
+choices, and write every choice down as an assumption the person can review.
+
+**Quickest route:** if Anthropic credentials are available (`ant auth login` or
+`ANTHROPIC_API_KEY`), run
+
+```bash
+agentflow idea "<the idea, in their words>" --no-seed
+```
+
+which writes everything below for you. Otherwise write it yourself:
+
+1. [`docs/product-brief.md`](docs/product-brief.md): what it is, who it's for, why, what's
+   explicitly out of scope, plus an **Assumptions made** list and an **Open questions for a
+   human** list.
+2. [`docs/architecture.md`](docs/architecture.md): the moving parts, stack and data model. Record
+   each key decision as an ADR in [`docs/adr/`](docs/adr/) (copy `0000-template.md`). In an
+   existing codebase, fit the stack that's already there.
+3. `docs/plan/<name>.yaml`: Epics → Features → Stories, in the shape of AgentFlow's
+   `examples/plan.example.yaml`:
+   - ids `E1`, `F1.1`, `S1.1.1`, unique across the whole plan and never renumbered once seeded;
+   - every story a thin vertical slice with 2–5 `acceptanceCriteria` written as
+     "Given …, when …, then …" that a browser run can check;
+   - `dependsOn` only for real ordering constraints, with no cycles;
+   - `readyForAgent: false` on any story that depends on an open question;
+   - `platforms` on a story only when it's genuinely platform-specific (e.g. `[web-mobile]`
+     for a phone-only bottom bar); otherwise it must work on every platform in
+     `agentflow.config.json`.
+   Start small: enough stories to get the product's spine working end to end.
+
+Then show the person the epic and story outline, the assumptions and the open questions, and ask
+once: "Create these N tickets?" Creating tickets is visible to everyone on the tracker, so don't
+skip this question unless they've already told you to go ahead. On yes:
+
+```bash
+agentflow plan seed docs/plan/<name>.yaml     # safe to re-run if interrupted: nothing is duplicated
+agentflow plan status docs/plan/<name>.yaml   # what's created, done, blocked, still pending
+```
+
+Never present a plan written from a short idea as settled: every gap you filled is an
+assumption, and it stays listed until a human confirms it.
+
 ## Definition of done
 
 A ticket is **not** done until an `agentflow proof` run has exercised its acceptance criteria

@@ -2,7 +2,7 @@
 import { Command } from "commander";
 import path from "node:path";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
-import { scaffoldProject, detectChecks } from "./init/scaffold.js";
+import { scaffoldProject, detectChecks, parseAgentTools, AGENT_TOOLS } from "./init/scaffold.js";
 import { loadConfig, sessionsDir, configPath, type AgentFlowConfig } from "./config.js";
 import { buildTracker } from "./trackers/registry.js";
 import type { TrackerAdapter } from "./trackers/types.js";
@@ -69,10 +69,12 @@ program
   .option("--with-gate-ci", "Also scaffold a GitHub Actions workflow that runs `agentflow gate` on every pull request", false)
   .option("--base-branch <branch>", "Branch the auto-trigger workflow checks out and opens PRs against", "main")
   .option("--platforms <list>", `Comma-separated platforms the product supports: ${WEB_PLATFORMS.join(", ")}`)
+  .option("--agents <list>", `AI tools to write an instructions file for, so each loads AGENTS.md: ${Object.keys(AGENT_TOOLS).join(", ")}, or all`)
   .action(async (opts) => {
     const trackerConfig = JSON.parse(opts.trackerConfig);
     const platforms = opts.platforms ? assertPlatforms(splitList(opts.platforms), "--platforms") : undefined;
-    const { created, skipped } = await scaffoldProject({
+    const agents = opts.agents ? parseAgentTools(opts.agents) : undefined;
+    const { created, skipped, notes } = await scaffoldProject({
       projectName: opts.projectName,
       projectRoot: process.cwd(),
       tracker: opts.tracker,
@@ -83,6 +85,7 @@ program
       withGateCi: opts.withGateCi,
       baseBranch: opts.baseBranch,
       platforms,
+      agents,
     });
     console.log(`Created ${created.length} file(s):`);
     for (const f of created) console.log(`  + ${path.relative(process.cwd(), f)}`);
@@ -90,6 +93,7 @@ program
       console.log(`Left ${skipped.length} existing file(s) untouched:`);
       for (const f of skipped) console.log(`  = ${path.relative(process.cwd(), f)}`);
     }
+    for (const n of notes) console.log(`\nNote: ${n}`);
     const checks = detectChecks(process.cwd());
     console.log(
       checks.length

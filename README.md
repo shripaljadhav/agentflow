@@ -77,6 +77,10 @@ agentflow init \
 resolved (see [Proving on every platform](#proving-on-every-platform)). Leave it out and one
 desktop proof is enough.
 
+Using Cursor, Claude Code, Copilot or Gemini CLI? Add `--agents cursor` (or a comma-separated
+list, or `all`) so each tool loads the rules automatically. See
+[Using it with Cursor, Copilot and other AI tools](#using-it-with-cursor-copilot-and-other-ai-tools).
+
 `--tracker` is one of `github`, `jira`, `linear`, `azure-devops`. The right shape for
 `--tracker-config` depends on which one:
 
@@ -326,6 +330,36 @@ time — `plan status`'s `blocked by` column tells you which stories aren't safe
 ---
 
 ## 3. If you're an AI agent
+
+If the project was set up with `agentflow init`, read its `AGENTS.md` first: it's the complete
+rulebook, including how to turn a plain-language idea into a plan and tickets, and it's the same
+whichever AI tool you are.
+
+### Using it with Cursor, Copilot and other AI tools
+
+Nothing in AgentFlow depends on one AI tool. The `agentflow` CLI runs from any terminal, the
+"done" gate is enforced by the CLI itself, and `AGENTS.md` holds every rule. Tools differ only
+in which file they read on their own, so `init --agents` writes a small pointer for each:
+
+| `--agents` | File written | How it reaches `AGENTS.md` |
+|---|---|---|
+| `cursor` | `.cursor/rules/agentflow.mdc` | Always-applied rule that references `@AGENTS.md` |
+| `claude` | `CLAUDE.md` | Imports it with `@AGENTS.md` |
+| `copilot` | `.github/copilot-instructions.md` | Points to it and repeats the hard rules |
+| `gemini` | `GEMINI.md` | Imports it with `@AGENTS.md` |
+
+```bash
+agentflow init --tracker github --tracker-config '{"repo":"you/app"}' --agents cursor,claude
+```
+
+Tools that read `AGENTS.md` natively need nothing extra. Like the rest of `init`, existing files
+are never touched; if one doesn't mention `AGENTS.md`, `init` prints the line to add.
+
+Two parts remain Claude-specific: the Claude Code skill below, and the GitHub Actions
+auto-trigger (`--with-auto-trigger`), which runs Claude Code. `agentflow idea` works from any
+tool's terminal, but calls Claude through the Anthropic API, so it needs Anthropic credentials.
+
+### Claude Code skill
 
 Load [`skills/agentflow/SKILL.md`](skills/agentflow/SKILL.md) — either by copying/symlinking
 `skills/agentflow` into your skills directory (for Claude Code: `.claude/skills/agentflow`), or
