@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "no
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import type { AgentFlowConfig, AutopilotLevel } from "../config.js";
-import { sessionsDir } from "../config.js";
+import { loadConfig, sessionsDir } from "../config.js";
 import { renderDeploy, release, type DeployResult } from "../deploy/deploy.js";
 import { renderGate, runGate, type GateResult } from "../gate/gate.js";
 import { codeState, isAncestor } from "../gate/git.js";
@@ -73,7 +73,8 @@ function sessionsFor(root: string, specPath: string, since: number): SessionResu
  * allows. Anything it can't finish goes to a person with the reasons.
  */
 export async function runTicket(ticket: Ticket, opts: RunTicketOptions): Promise<TicketRun> {
-  const { root, config, tracker } = opts;
+  const { root, tracker } = opts;
+  let config = opts.config;
   const log = opts.log ?? (() => undefined);
   const repo = new Repo(root);
   const base = config.autopilot?.baseBranch ?? repo.currentBranch();
@@ -128,6 +129,11 @@ export async function runTicket(ticket: Ticket, opts: RunTicketOptions): Promise
       rmSync(notesPath);
     }
     repo.commitAll(`${ticket.id}: ${ticket.title}${attempt > 1 ? ` (attempt ${attempt})` : ""}`);
+    try {
+      config = mergeAgentConfig(opts.config, loadConfig(root));
+    } catch (err) {
+      problems.push(`agentflow.config.json is no longer valid: ${(err as Error).message}`);
+    }
 
     if (!repo.commitsAhead(base)) problems.push("No code was changed.");
     if (!existsSync(path.join(root, specPath))) problems.push(`There's no acceptance spec at ${specPath}.`);
@@ -341,3 +347,22 @@ function readDocs(root: string): string | undefined {
   }
   return parts.length ? parts.join("\n\n") : undefined;
 }
+
+/**
+ * The agent may legitimately edit agentflow.config.json: the foundation story
+ * asks it to record how the app starts and which checks to run. Take those
+ * from disk, but never let the work being checked loosen its own checks:
+ * checks can be added, not removed; platforms, the gate, the autopilot's
+ * settings and the environments stay as they were when this run started.
+ */
+export function mergeAgentConfig(started: AgentFlowConfig, onDisk: AgentFlowConfig): AgentFlowConfig {
+  const checks = [...(started.checks ?? [])];
+  for (const c of onDisk.checks ?? []) if (!checks.some((x) => x.run === c.run)) checks.push(c);
+  return {
+    ...started,
+    devStackCommand: onDisk.devStackCommand ?? started.devStackCommand,
+    appUrl: onDisk.appUrl ?? started.appUrl,
+    ...(checks.length ? { checks } : {}),
+  };
+}
+

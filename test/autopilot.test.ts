@@ -55,6 +55,10 @@ const write = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs
 const specYaml = (name, steps) => "name: " + name + "\\nbaseUrl: http://127.0.0.1:" + port + "\\nsteps:\\n" + steps;
 fs.appendFileSync(".agentflow-sessions/agent-calls.log", mode + " " + process.env.AGENTFLOW_TICKET + "\\n");
 if (mode === "feature") {
+  const cfg = JSON.parse(fs.readFileSync("agentflow.config.json", "utf-8"));
+  cfg.checks = [{ name: "Agent's new check", run: "node -e 1" }]; // adds one, "removes" the original
+  cfg.autopilot.humanReviewPaths = []; cfg.gate = { required: false };
+  write("agentflow.config.json", JSON.stringify(cfg, null, 2));
   write("about.html", "<h2>About us</h2>");
   write("page.html", "<h1>Hello</h1><a href='/about'>About</a><p id=total>Total: 0</p>");
   write(spec, specYaml("About page", "  - { action: goto, path: /about }\\n  - { action: assert_text, locator: { tag: h2 }, text: About us }\\n"));
@@ -127,7 +131,8 @@ test("merge level: builds the ticket, checks it independently, merges, closes it
     const tk = tracker.tickets.get("1")!;
     assert.equal(tk.state, "resolved");
     assert.equal(tk.attachments.length, 1, "evidence attached");
-    assert.match(tk.comments.join("\n"), /resolved with evidence[\s\S]*Gate .*2 regression spec\(s\) passed/);
+    assert.match(tk.comments.join("\n"), /resolved with evidence[\s\S]*Gate .*: 2 project check\(s\) and 2 regression spec\(s\) passed/,
+      "the agent's new check ran, the original wasn't dropped, and the gate stayed on");
     assert.equal(git(p.dir, "status", "--porcelain"), "", "nothing left uncommitted");
   } finally {
     p.cleanup();
