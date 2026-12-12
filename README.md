@@ -346,7 +346,8 @@ has your **coding agent** (Claude Code, Codex, Cursor or Gemini CLI) build it on
 back to the agent for another try), and then opens a pull request (`assist`), merges and
 closes the ticket (`merge`), or also **releases** to staging and production with live checks
 and automatic rollback (`full`). Anything it can't finish goes to a person with the reasons.
-Full guide: [`docs/autopilot.md`](docs/autopilot.md).
+Full guide: [`docs/autopilot.md`](docs/autopilot.md). Trying it for the first time? Follow
+[`docs/demo-run.md`](docs/demo-run.md), a step-by-step rehearsal on a throwaway repository.
 
 ## 3. If you're an AI agent
 
